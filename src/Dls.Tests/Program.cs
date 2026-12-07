@@ -31,6 +31,7 @@ if (args.Contains("--native-address-fault"))
 {
 	if (!scalar.IsAvailable) throw new Exception("[DEV DIAGNOSTIC] Native scalar ABI/library unavailable.");
 	CheckAddressFault(scalar, library, builtins.Single(chip => chip.ChipType == ChipType.Rom_256x16));
+	CheckReorderFault(scalar, library, builtins.Single(chip => chip.ChipType == ChipType.Rom_256x16));
 	return;
 }
 const string componentPrefix = "--native-component=";
@@ -107,7 +108,7 @@ foreach (ISimulationBackend backend in backends)
 	if (backend.Kind == SimulationBackendKind.NativeScalar)
 	{
 		var metrics = candidate.GetMetrics();
-		if (metrics.NativeSteps != 202 || metrics.NativeBatches != 3)
+		if (metrics.NativeSteps != steps || metrics.NativeBatches != 6)
 			throw new Exception("[DEV DIAGNOSTIC] Scalar batches must stop at all three stock reorder boundaries.");
 		candidate.Reset(42);
 		candidate.SetRootInput(0, 1);
@@ -127,6 +128,37 @@ if (scalar.IsAvailable)
 	foreach (ChipType type in new[] { ChipType.Pulse, ChipType.Key, ChipType.dev_Ram_8Bit, ChipType.Rom_256x16 })
 		CheckNativeComponent(scalar, library, WrapBuiltin(builtins.Single(chip => chip.ChipType == type)));
 	CheckAddressFault(scalar, library, builtins.Single(chip => chip.ChipType == ChipType.Rom_256x16));
+	CheckReorderFault(scalar, library, rom);
+}
+
+static void CheckReorderFault(ISimulationBackend scalar, CoreChipLibrary library, ChipDescription rom)
+{
+	var root = WrapBuiltin(rom);
+	using var stock = new StockOracle(root, library, -7, 11);
+	using var native = scalar.CreateInstance(root, library, new SimulationOptions { Seed = -7, StepsPerClockTransition = 11 });
+	FaultAndRecover("initial order pass");
+	for (int i = 0; i < 98; i++) stock.Step();
+	native.StepBatch(98);
+	FaultAndRecover("periodic reorder pass");
+	var metrics = native.GetMetrics();
+	if (metrics.NativeSteps != 100 || metrics.NativeBatches != 102)
+		throw new Exception("[DEV DIAGNOSTIC] Reorder fault frame accounting differs.");
+	Console.WriteLine("[DEV DIAGNOSTIC] Startup and periodic reorder faults and recovery match stock.");
+
+	void FaultAndRecover(string context)
+	{
+		stock.SetInput(0, 256);
+		native.SetRootInput(0, 256);
+		if (Observe(stock.Step) is not IndexOutOfRangeException ||
+			Observe(() => native.StepBatch(5)) is not IndexOutOfRangeException)
+			throw new Exception($"[DEV DIAGNOSTIC] Expected address fault during {context}.");
+		DifferentialRun.AssertMatch(context, stock.CaptureSnapshot(), native.CaptureSnapshot());
+		stock.SetInput(0, 0);
+		native.SetRootInput(0, 0);
+		stock.Step();
+		native.Step();
+		DifferentialRun.AssertMatch(context + " recovery", stock.CaptureSnapshot(), native.CaptureSnapshot());
+	}
 }
 
 static void CheckAddressFault(ISimulationBackend scalar, CoreChipLibrary library, ChipDescription rom)
@@ -245,9 +277,9 @@ static void CheckNativeComponent(ISimulationBackend scalar, CoreChipLibrary libr
 		DifferentialRun.AssertMatch(root.Name, stock.CaptureSnapshot(), candidate.CaptureSnapshot());
 	}
 	SimulationMetrics metrics = candidate.GetMetrics();
-	if (metrics.NativeSteps != 202 || metrics.RealSteps - metrics.NativeSteps != 3)
-		throw new Exception($"[DEV DIAGNOSTIC] {type} did not execute natively between reorder boundaries.");
-	Console.WriteLine($"[DEV DIAGNOSTIC] {type} matches stock for 206 snapshots, 202 native frames, 3 fallback frames.");
+	if (metrics.NativeSteps != 205 || metrics.RealSteps != metrics.NativeSteps)
+		throw new Exception($"[DEV DIAGNOSTIC] {type} did not execute all ordinary and reorder frames natively.");
+	Console.WriteLine($"[DEV DIAGNOSTIC] {type} matches stock for 206 snapshots, 205 native frames, zero fallback frames.");
 	if (type is ChipType.dev_Ram_8Bit or ChipType.Rom_256x16)
 	{
 		uint badAddress = type == ChipType.dev_Ram_8Bit ? 257u : 256u;
@@ -305,7 +337,7 @@ static void CheckPersistentCache(ISimulationBackend scalar, CoreChipLibrary libr
 			instance.SetRootInput(0, 3);
 			instance.StepBatch(205);
 			SimulationMetrics metrics = instance.GetMetrics();
-			if (metrics.IrCacheHits != hits || metrics.IrCacheMisses != misses || metrics.NativeSteps != 202)
+			if (metrics.IrCacheHits != hits || metrics.IrCacheMisses != misses || metrics.NativeSteps != 205)
 				throw new Exception("[DEV DIAGNOSTIC] Unexpected cache or native execution counters.");
 			return instance.CaptureSnapshot();
 		}

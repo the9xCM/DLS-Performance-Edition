@@ -23,13 +23,19 @@ namespace DLS.Core.Simulation.Backends
 	internal sealed partial class CompactIrManagedInstance
 	{
 		const int NativeBatchLimit = 99;
-		const int NativeScalarAbiRevision = 4;
+		const int NativeScalarAbiRevision = 5;
 		NativePin[] nativePins;
 		int[] nativeGateByChip;
 		int[] nativeRouteSources;
 		ScheduledOperation[] nativeSchedule;
 		uint[] nativeSeeds;
 		NativeMemory[] nativeMemory;
+		NativeChip[] nativeChips;
+		bool managedScheduleStale;
+		[UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+		delegate int OrderChoice(int count);
+		OrderChoice orderChoice;
+		IntPtr orderChoicePointer;
 		bool hasAddressedMemory;
 		long nativeSteps;
 		long nativeBatches;
@@ -42,7 +48,15 @@ namespace DLS.Core.Simulation.Backends
 		long NativePayload => nativePins == null ? 0 :
 			(nativePins.LongLength + nativeSchedule.LongLength) * 16
 			+ (nativeGateByChip.LongLength + nativeSeeds.LongLength + nativeRouteSources.LongLength) * sizeof(int)
-			+ (nativeMemory?.LongLength ?? 0) * 2 * sizeof(int);
+			+ (nativeMemory?.LongLength ?? 0) * 2 * sizeof(int)
+			+ nativeChips.LongLength * 8 * sizeof(int);
+
+		[StructLayout(LayoutKind.Sequential)]
+		struct NativeChip
+		{
+			internal int InputStart, InputCount, OutputStart, OutputCount;
+			internal int ChildStart, ChildCount, ConnectedInputs, IsBus;
+		}
 
 		[StructLayout(LayoutKind.Sequential)]
 		struct NativeMemory
@@ -75,9 +89,13 @@ namespace DLS.Core.Simulation.Backends
 			internal int ScheduleCount;
 			internal int ChipCount;
 			internal int EdgeCount;
-			internal int Reserved;
+			internal int ReorderAll;
 			internal NativeMemory* Memory;
 			internal long* KeyboardMask;
+			internal NativeChip* Chips;
+			internal int* Children;
+			internal IntPtr Choose;
+			internal long Swaps;
 		}
 
 		[DllImport("dls_sim_native", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -85,6 +103,9 @@ namespace DLS.Core.Simulation.Backends
 
 		[DllImport("dls_sim_native", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
 		static extern unsafe int dls_scalar_step(NativeBatch* batch);
+
+		[DllImport("dls_sim_native", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+		static extern unsafe int dls_scalar_reorder(NativeBatch* batch);
 
 		static bool ProbeNative()
 		{
@@ -95,14 +116,18 @@ namespace DLS.Core.Simulation.Backends
 				IrNativeAbi.ValidateManagedX64Layout();
 				if (Marshal.SizeOf<ScheduledOperation>() != 16 || Marshal.SizeOf<NativePin>() != 16
 					|| Marshal.SizeOf<IrPinArrival>() != 16 || Marshal.SizeOf<NativeMemory>() != 8
-					|| Marshal.SizeOf<NativeBatch>() != 392
+					|| Marshal.SizeOf<NativeChip>() != 32 || Marshal.SizeOf<NativeBatch>() != 424
 					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.Schedule)).ToInt64() != 296
 					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.FrameSeeds)).ToInt64() != 344
 					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.ScheduleCount)).ToInt64() != 360
 					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.Memory)).ToInt64() != 376
-					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.KeyboardMask)).ToInt64() != 384)
+					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.KeyboardMask)).ToInt64() != 384
+					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.Chips)).ToInt64() != 392
+					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.Children)).ToInt64() != 400
+					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.Choose)).ToInt64() != 408
+					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.Swaps)).ToInt64() != 416)
 					return false;
-				uint expected = ((uint)IrNativeAbi.Revision << 24) | ((uint)NativeScalarAbiRevision << 16) | 392u;
+				uint expected = ((uint)IrNativeAbi.Revision << 24) | ((uint)NativeScalarAbiRevision << 16) | 424u;
 				return dls_scalar_contract() == expected;
 			}
 			catch (DllNotFoundException) { return false; }
@@ -118,6 +143,8 @@ namespace DLS.Core.Simulation.Backends
 			nativeRouteSources = null;
 			nativeSchedule = null;
 			nativeMemory = null;
+			nativeChips = null;
+			managedScheduleStale = false;
 			hasAddressedMemory = false;
 			bool hasMemory = false;
 			foreach (IrChip chip in ir.Chips)
@@ -133,6 +160,12 @@ namespace DLS.Core.Simulation.Backends
 
 			nativeSeeds = new uint[NativeBatchLimit];
 			nativeSchedule = new ScheduledOperation[schedule.Length];
+			nativeChips = Array.ConvertAll(ir.Chips, BuildNativeChip);
+			if (orderChoice == null)
+			{
+				orderChoice = count => State.Rng.Next(0, count);
+				orderChoicePointer = Marshal.GetFunctionPointerForDelegate(orderChoice);
+			}
 			string entry = CacheEntryPath();
 			if (entry != null && TryReadNativeArtifact(entry))
 			{
@@ -161,6 +194,26 @@ namespace DLS.Core.Simulation.Backends
 			};
 		}
 
+		NativeChip BuildNativeChip(IrChip chip)
+		{
+			var input = NativeArrivalRange(chip.InputStart, chip.InputCount);
+			var output = NativeArrivalRange(chip.OutputStart, chip.OutputCount);
+			return new NativeChip
+			{
+				InputStart = input.Start, InputCount = input.Count, OutputStart = output.Start, OutputCount = output.Count,
+				ChildStart = chip.ChildStart, ChildCount = chip.ChildCount, ConnectedInputs = chip.ConnectedInputs,
+				IsBus = ChipTypeHelper.IsBusOriginType(chip.Type) ? 1 : 0
+			};
+		}
+
+		(int Start, int Count) NativeArrivalRange(int firstPin, int pinCount)
+		{
+			if (pinCount == 0) return (0, 0);
+			int start = ir.SlotMeta[firstPin].ConsStart;
+			IrSlotMeta last = ir.SlotMeta[firstPin + pinCount - 1];
+			return (start, last.ConsStart + last.ConsCount - start);
+		}
+
 		void UpdateNativeSchedule()
 		{
 			if (nativeSchedule == null) return;
@@ -173,9 +226,8 @@ namespace DLS.Core.Simulation.Backends
 					continue;
 				}
 
-				int start = ir.SlotMeta[op.Start].ConsStart;
-				IrSlotMeta last = ir.SlotMeta[op.Start + op.Count - 1];
-				nativeSchedule[i] = new ScheduledOperation(op.Kind, op.Chip, start, last.ConsStart + last.ConsCount - start);
+				var range = NativeArrivalRange(op.Start, op.Count);
+				nativeSchedule[i] = new ScheduledOperation(op.Kind, op.Chip, range.Start, range.Count);
 			}
 		}
 
@@ -216,9 +268,15 @@ namespace DLS.Core.Simulation.Backends
 			while (count > 0)
 			{
 				int frame = State.SimulationFrame;
-				if (State.NeedsOrderPass || frame < 0 || frame == int.MaxValue || frame % 100 == 0)
+				if (frame < 0 || frame == int.MaxValue)
 				{
 					StepManaged(1);
+					count--;
+					continue;
+				}
+				if (State.NeedsOrderPass || frame % 100 == 0)
+				{
+					RunNative(1, reorder: true);
 					count--;
 					continue;
 				}
@@ -231,14 +289,15 @@ namespace DLS.Core.Simulation.Backends
 			}
 		}
 
-		unsafe void RunNative(int steps)
+		unsafe void RunNative(int steps, bool reorder = false)
 		{
 			for (int i = 0; i < steps; i++) nativeSeeds[i] = (uint)State.Rng.Next();
 			fixed (uint* signals = slots, pending = topology.PendingRootInputs, seeds = nativeSeeds, arena = memory)
 			fixed (NativeMemory* chipMemory = nativeMemory)
+			fixed (NativeChip* chips = nativeChips)
 			fixed (long* keyboardMask = &Keyboard.NativeMask)
 			fixed (int* root = ir.RootInputSlots, targets = ir.ArrivalTargets, gateIds = nativeGateByChip, readiness = ready)
-			fixed (int* sources = nativeRouteSources)
+			fixed (int* sources = nativeRouteSources, childIndices = children)
 			fixed (IrGateHot* gates = ir.Gates)
 			fixed (ScheduledOperation* ops = nativeSchedule)
 			fixed (NativePin* pins = nativePins)
@@ -259,15 +318,24 @@ namespace DLS.Core.Simulation.Backends
 					},
 					Schedule = ops, ScheduleCount = scheduleLength, Pins = pins, GateByChip = gateIds, Ready = readiness,
 					Arrivals = received, Pure = pure, FrameSeeds = seeds, RouteSources = sources, ChipCount = ir.Chips.Length,
-					EdgeCount = ir.ArrivalTargets.Length, Memory = chipMemory, KeyboardMask = keyboardMask
+					EdgeCount = ir.ArrivalTargets.Length, Memory = chipMemory, KeyboardMask = keyboardMask,
+					Chips = chips, Children = childIndices, Choose = orderChoicePointer, ReorderAll = State.NeedsOrderPass ? 1 : 0
 				};
-				int result = dls_scalar_step(&batch);
+				int result = reorder ? dls_scalar_reorder(&batch) : dls_scalar_step(&batch);
+				if (reorder) GC.KeepAlive(orderChoice);
 				if (result != steps && result != -1)
 					throw new InvalidOperationException("Native scalar batch rejected its frame bounds.");
 
+				State.CanDynamicReorderThisFrame = reorder && State.SimulationFrame % 100 == 0;
 				State.TotalSteps += batch.Ir.SimulationFrame - State.SimulationFrame;
 				State.SimulationFrame = batch.Ir.SimulationFrame;
-				State.CanDynamicReorderThisFrame = false;
+				if (reorder)
+				{
+					managedScheduleStale |= State.NeedsOrderPass || batch.Swaps != 0;
+					scheduleLength = batch.ScheduleCount;
+					State.RescheduleCount += batch.Swaps;
+					if (result != -1) State.NeedsOrderPass = false;
+				}
 				State.Pcg.Reseed(batch.Ir.PcgState);
 				State.Pcg.RandomBoolCalls = batch.Ir.PcgBoolCalls;
 				State.GateEvaluations += batch.Ir.GateEvaluations;

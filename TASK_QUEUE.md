@@ -49,3 +49,8 @@ The pinned upstream simulator remains the oracle. Preserve independent qualifica
 
 1. Closed this trial after the longer SUBLEQ-16 timing confirmed the regression. The batch implementation was reverted. Keep the restored scalar runtime, the stock fault-frame PCG accounting and the multi-frame ROM diagnostic.
 2. A future design must preserve the authoritative RNG cursor at a partial fault and improve throughput across the three CPU copies. Use TEST_RESULTS.md for the paired baseline and call counts.
+
+## Native order handoff
+
+1. Retain stock-paired full-state diagnostics over seeded feedback, live edits and startup and periodic address faults.
+2. Use the scalar reorder checkpoint as the performance baseline. Preserve the addressed-memory fault boundary and the original CPU projects and qualification restrictions.

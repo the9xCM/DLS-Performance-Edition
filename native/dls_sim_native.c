@@ -14,10 +14,14 @@ typedef struct { int32_t kind, chip, start, count; } scalar_operation;
 typedef struct { int32_t id, parent_id, owner, ready_after; } scalar_pin;
 typedef struct { int32_t frame, count, source, owner; } scalar_arrival;
 typedef struct { int32_t start, length; } scalar_memory;
+typedef struct {
+    int32_t in_start, in_count, out_start, out_count;
+    int32_t child_start, child_count, connected_inputs, is_bus;
+} scalar_chip;
 
 typedef struct {
     ir_context ir;
-    const scalar_operation *schedule;
+    scalar_operation *schedule;
     const scalar_pin *pins;
     const int32_t *gate_by_chip;
     int32_t *ready;
@@ -28,21 +32,30 @@ typedef struct {
     int32_t schedule_count;
     int32_t chip_count;
     int32_t edge_count;
-    int32_t reserved;
+    int32_t reorder_all;
     const scalar_memory *memory;
     const int64_t *keyboard_mask;
+    const scalar_chip *chips;
+    int32_t *children;
+    int32_t (*choose)(int32_t count);
+    int64_t swaps;
 } scalar_context;
 
 SIZE(scalar_operation, 16);
 SIZE(scalar_pin, 16);
 SIZE(scalar_arrival, 16);
 SIZE(scalar_memory, 8);
-SIZE(scalar_context, 392);
+SIZE(scalar_chip, 32);
+SIZE(scalar_context, 424);
 OFFSET(scalar_context, schedule, 296);
 OFFSET(scalar_context, frame_seeds, 344);
 OFFSET(scalar_context, schedule_count, 360);
 OFFSET(scalar_context, memory, 376);
 OFFSET(scalar_context, keyboard_mask, 384);
+OFFSET(scalar_context, chips, 392);
+OFFSET(scalar_context, children, 400);
+OFFSET(scalar_context, choose, 408);
+OFFSET(scalar_context, swaps, 416);
 
 #ifdef DLS_ZEN3_BUILD
 __attribute__((target("arch=x86-64")))
@@ -56,7 +69,7 @@ EXPORT uint32_t dls_scalar_contract(void)
         !__builtin_cpu_supports("popcnt"))
         return 0;
 #endif
-    return ((uint32_t)DLS_IR_ABI_REVISION << 24) | (4u << 16) | (uint32_t)sizeof(scalar_context);
+    return ((uint32_t)DLS_IR_ABI_REVISION << 24) | (5u << 16) | (uint32_t)sizeof(scalar_context);
 }
 
 static inline int random_bool(ir_context *ir)
@@ -218,6 +231,84 @@ static inline int evaluate(scalar_context *ctx, int32_t chip)
     }
     }
     return 1;
+}
+
+static int32_t choose_child(scalar_context *ctx, const int32_t *children, int32_t count)
+{
+    int non_bus_remaining = 0;
+    for (int32_t i = 0; i < count; i++) {
+        int32_t child = children[i];
+        if (ctx->ready[child] == ctx->chips[child].connected_inputs) return i;
+        non_bus_remaining |= !ctx->chips[child].is_bus;
+    }
+    int32_t selected = ctx->choose(count);
+    while (non_bus_remaining && ctx->chips[children[selected]].is_bus)
+        selected = (selected + 1) % count;
+    return selected;
+}
+
+static int visit(scalar_context *ctx, int32_t chip, int reorder_all)
+{
+    const scalar_chip *parent = &ctx->chips[chip];
+    propagate(ctx, parent->in_start, parent->in_count);
+    for (int32_t i = parent->child_count - 1; i >= 0; i--) {
+        int32_t *children = ctx->children + parent->child_start;
+        int32_t next = children[i];
+        int32_t selected = i;
+        if (reorder_all)
+            selected = choose_child(ctx, children, i + 1);
+        else if (i > 0 && ctx->ready[next] != ctx->chips[next].connected_inputs &&
+                 random_bool(&ctx->ir) && !ctx->chips[children[i - 1]].is_bus) {
+            selected = i - 1;
+            ctx->swaps++;
+        }
+        if (selected != i) {
+            children[i] = children[selected];
+            children[selected] = next;
+            next = children[i];
+        }
+        if (ctx->gate_by_chip[next] < 0) {
+            if (!visit(ctx, next, reorder_all)) return 0;
+        } else if (take(ctx, next) && !evaluate(ctx, next)) return 0;
+        const scalar_chip *child = &ctx->chips[next];
+        propagate(ctx, child->out_start, child->out_count);
+        ctx->ready[next] = 0;
+    }
+    return 1;
+}
+
+static void append_schedule(scalar_context *ctx, int32_t chip, int32_t *length)
+{
+    const scalar_chip *parent = &ctx->chips[chip];
+    if (parent->in_count)
+        ctx->schedule[(*length)++] = (scalar_operation){ INPUTS, chip, parent->in_start, parent->in_count };
+    for (int32_t i = parent->child_count - 1; i >= 0; i--) {
+        int32_t next = ctx->children[parent->child_start + i];
+        int kind = ctx->gate_by_chip[next] < 0 ? OUTPUTS : BUILTIN;
+        if (kind == OUTPUTS) append_schedule(ctx, next, length);
+        const scalar_chip *child = &ctx->chips[next];
+        ctx->schedule[(*length)++] = (scalar_operation){ kind, next, child->out_start, child->out_count };
+    }
+}
+
+EXPORT int32_t dls_scalar_reorder(scalar_context *ctx)
+{
+    ir_context *ir = &ctx->ir;
+    if (ir->max_steps != 1 || ir->simulation_frame < 0 || ir->simulation_frame == INT32_MAX ||
+        (!ctx->reorder_all && ir->simulation_frame % 100 != 0) || ctx->chip_count < 1)
+        return 0;
+    ir->pcg_state = ctx->frame_seeds[0];
+    ir->simulation_frame++;
+    for (int32_t input = 0; input < ir->root_input_count; input++)
+        ir->slots[ir->root_input_slots[input]] = ir->root_input_shadow[input];
+
+    int complete = visit(ctx, 0, ctx->reorder_all);
+    if (ctx->reorder_all || ctx->swaps != 0) {
+        ctx->schedule_count = 0;
+        append_schedule(ctx, 0, &ctx->schedule_count);
+    }
+    ir->real_steps = ir->steps_done = complete;
+    return complete ? 1 : -1;
 }
 
 /* Buffers and all indexes are owned and validated by the IR host. */

@@ -115,3 +115,7 @@ The stock evaluator uses packed pin values for PULSE, casts the KEY code to a UT
 ## Addressed-memory batch investigation
 
 The native scalar kernel already stops at the first address fault and returns the entered frame index, completed-frame count, PCG state and memory changes. The .NET caller can commit exactly that many frame seeds, including the faulting frame, and leave later seeds for a retry. The untouched stock simulator is still the oracle. Its diagnostic adapter now reconstructs the PCG draw count even when an entered frame throws.
+
+## Native reorder parity
+
+The retained host tree walk handled initial, edit-triggered and periodic passes because ordinary replay has no readiness-based selection. Full order discovery and periodic adjacent swaps now share the native evaluator and its ordered arrivals. The .NET host performs each required System.Random draw against the same instance at the original point. The pinned simulator, qualification rules and original CPU projects remain preserved.

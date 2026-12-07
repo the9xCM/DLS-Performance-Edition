@@ -52,3 +52,7 @@ The portable scalar backend covers eligible RAM, ROM, PULSE and KEY instances wi
 ## Addressed-memory batch trial outcome
 
 The seeded preview experiment preserved fault, RNG and reorder behavior. It reduced call count by 97.7× on each CPU copy, with a repeatable throughput loss on SUBLEQ-16. The one-frame addressed-memory baseline remains the default and current implementation. Any later batch candidate needs a measured representative throughput check in addition to full-state parity and call accounting.
+
+## Scalar reorder milestone
+
+Eligible circuits can now execute all ordinary and reorder frames through portable scalar C. The host still provides exact random samples. Track completed native frames separately from managed fallback and from native calls. Addressed-memory execution retains its one-frame calls so a fault cannot consume seeds for later frames.

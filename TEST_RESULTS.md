@@ -173,3 +173,19 @@ Performance used the portable scalar DLL, seed 21, steady input, a 2,048-frame w
 
 
 A confirmation run on SUBLEQ-16 used seven alternating pairs of 16,384 timed frames, with the same warmup and affinity mask for both binaries. The retained scalar median was 10,614 SPS and the batched median was 10,534 SPS. Five of seven pairs were slower with batching. Each sample evaluated all frames with 16,220 native frames, 164 fallback frames, 4,898,816 gate evaluations, zero managed stepping bytes, and zero skipped or logically advanced frames. Calls were 16,220 with the retained scalar build and 165 with batching. The runtime change was reverted based on the repeated SUBLEQ-16 regression. The compiled stock diagnostic changes are retained.
+
+## Scalar native reorder execution
+
+The portable Windows x64 C kernel and standalone Release solution compiled with zero .NET warnings or errors. The strengthened native-coverage assertion first failed on revision 4. With revision 5, each backend matched 14,658 general full-state stock snapshots, including synthetic feedback at two seeds. All four targeted builtins matched 206 snapshots per component and executed all 205 frames natively. Directed ROM diagnostics matched stock on startup and periodic address faults and on recovery, with the faulting call excluded from the completed native frame count.
+
+On isolated copies of all three CPU projects, the candidate and retained e88e9d1 each matched stock at seven full checkpoints across 522 frames (seed 21). Their full snapshots matched each other. The candidate used 522 native calls and zero fallback frames. The retained binary used 516 native calls and six managed frames.
+
+Five alternating process pairs per circuit used seed 21, steady input, a 2,048-frame warmup and 8,192 timed frames. In every timed sample the candidate ran 8,192 native frames in 8,192 calls with zero fallback, versus 8,110 native frames in 8,110 calls plus 82 managed frames at e88e9d1. Both runs evaluated every frame and recorded zero skipped frames, logically advanced frames and managed stepping bytes.
+
+| Isolated CPU copy | Retained median SPS | Native reorder median SPS | Gate evaluations in either run |
+| --- | ---: | ---: | ---: |
+| SUBLEQ-16 Complete | 10,516 | 10,654 | 2,449,408 |
+| TTA32-SC | 9,103 | 10,416 | 2,802,347 |
+| TTA32-DC | 6,148 | 6,206 | 3,728,043 |
+
+Throughput fluctuated between pairs, particularly on TTA32-SC. The series established full native frame coverage with no meaningful representative throughput regression. Estimated retained payload increased by 225,728 bytes for SUBLEQ-16, 241,184 bytes for TTA32-SC and 414,656 bytes for TTA32-DC from the new per-chip metadata.

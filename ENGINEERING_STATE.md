@@ -37,10 +37,14 @@
 
 ## Native RAM, ROM, PULSE and KEY
 
-The December 7 scalar companion ABI is revision 4 (392 bytes). It uses the managed IR instance's live memory and the atomic keyboard mask. Ordinary frames for these four builtins now run in the portable C kernel when the circuit is eligible. The host still runs startup and reorder frames, and the managed fallback remains available for unsupported operations and layouts. Headless benchmarks report completed native and fallback frames separately.
+The December 7 builtin milestone used scalar companion ABI revision 4 (392 bytes). It uses the managed IR instance's live memory and the atomic keyboard mask. Ordinary frames for these four builtins now run in the portable C kernel when the circuit is eligible. At that milestone the host ran startup and reorder frames. The managed fallback remains available for unsupported operations and layouts. Headless benchmarks report completed native and fallback frames separately.
 
 The standalone Release build and full-state development suite passed. See TEST_RESULTS.md for coverage, CPU-copy runs and timings. The protected original projects, pinned oracle and independent qualification rules remain intact.
 
 ## Addressed-memory batch trial and retained baseline
 
 A seeded preview of System.Random reduced the three CPU copies from 8,110 to 83 native calls per 8,192 evaluated frames and matched stock and the retained scalar snapshots. The longer SUBLEQ-16 check still ran slower in five of seven paired measurements. The runtime optimization was reverted. Native RAM and ROM therefore retain one C call per ordinary frame. The stock diagnostic adapter and multi-frame address-fault regression check were retained.
+
+## Native reorder frames
+
+The portable scalar backend now executes initial, edit-triggered and periodic reorder frames in C. The host continues supplying the same System.Random frame seed and answers stalled-child selection through the existing ranged call. Circuits with addressed memory still make one native call per frame. Managed execution remains available for ineligible circuits, audio timing and the existing signed frame rollover guard.

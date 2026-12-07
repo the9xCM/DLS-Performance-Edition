@@ -91,6 +91,7 @@ namespace DLS.Core.Simulation.Backends
 
 		void StepManaged(int count)
 		{
+			if (managedScheduleStale) RebuildSchedule();
 			for (int i = 0; i < count; i++)
 			{
 				Audio.InitFrame();
@@ -136,6 +137,7 @@ namespace DLS.Core.Simulation.Backends
 
 		void RebuildSchedule()
 		{
+			managedScheduleStale = false;
 			scheduleLength = 0;
 			AppendSchedule(0);
 			UpdateNativeSchedule();
