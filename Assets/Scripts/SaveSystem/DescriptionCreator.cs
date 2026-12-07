@@ -15,8 +15,8 @@ namespace DLS.SaveSystem
 			// Get previously saved customizations such as name and colour (if exist)
 			ChipDescription descOld = chip.LastSavedDescription;
 			bool hasSavedDesc = descOld != null;
-			Vector2 size = hasSavedDesc ? descOld.Size : Vector2.zero;
-			Color col = hasSavedDesc ? descOld.Colour : RandomInitialChipColour();
+			Vector2 size = hasSavedDesc ? (Vector2)descOld.Size : Vector2.zero;
+			Color col = hasSavedDesc ? (Color)descOld.Colour : RandomInitialChipColour();
 			string name = hasSavedDesc ? descOld.Name : string.Empty;
 			DisplayDescription[] displays = hasSavedDesc ? descOld.Displays : null;
 
@@ -105,7 +105,7 @@ namespace DLS.SaveSystem
 		public static WireDescription CreateWireDescription(WireInstance wire)
 		{
 			// Get wire points
-			Vector2[] wirePoints = new Vector2[wire.WirePointCount];
+			DlsVector2[] wirePoints = new DlsVector2[wire.WirePointCount];
 			for (int i = 0; i < wirePoints.Length; i++)
 			{
 				// Don't need to save start/end points (just leave as zero) since they get their positions from the pins they're connected to (unless starting/ending at another wire).

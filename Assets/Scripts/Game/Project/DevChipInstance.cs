@@ -166,7 +166,7 @@ namespace DLS.Game
 					wireConnectionSegmentIndex = wireDescription.ConnectedWireSegmentIndex
 				};
 
-				loadedWire = new WireInstance(sourceConnection, targetConnection, wireDescription.Points, wireIndex);
+				loadedWire = new WireInstance(sourceConnection, targetConnection, Array.ConvertAll(wireDescription.Points, point => (Vector2)point), wireIndex);
 			}
 			else
 			{

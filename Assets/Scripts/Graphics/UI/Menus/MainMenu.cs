@@ -314,7 +314,7 @@ namespace DLS.Graphics
 				Draw.ID backgroundPanelID = UI.ReservePanel();
 
 				// -- Resolution --
-				bool resEnabled = EditedAppSettings.fullscreenMode == FullScreenMode.Windowed;
+				bool resEnabled = EditedAppSettings.fullscreenMode == DlsFullScreenMode.Windowed;
 				UI.DrawText("Resolution", theme.FontRegular, theme.FontSizeRegular, pos, Anchor.CentreLeft, Color.white);
 				string[] resNames = resEnabled ? ResolutionNames : FullScreenResName;
 				int resIndex = UI.WheelSelector(ID_DisplayResolutionWheel, resNames, new Vector2(elementOriginRight, pos.y), wheelSize, theme.OptionsWheel, Anchor.CentreRight, enabled: resEnabled);
@@ -325,7 +325,7 @@ namespace DLS.Graphics
 				pos += Vector2.down * 4;
 				UI.DrawText("Fullscreen", theme.FontRegular, theme.FontSizeRegular, pos, Anchor.CentreLeft, Color.white);
 				int fullScreenSettingIndex = UI.WheelSelector(ID_FullscreenWheel, SettingsWheelFullScreenOptions, new Vector2(elementOriginRight, pos.y), wheelSize, theme.OptionsWheel, Anchor.CentreRight);
-				EditedAppSettings.fullscreenMode = FullScreenModes[fullScreenSettingIndex];
+				EditedAppSettings.fullscreenMode = (DlsFullScreenMode)FullScreenModes[fullScreenSettingIndex];
 				pos += Vector2.down * 4;
 
 				// -- Vsync --

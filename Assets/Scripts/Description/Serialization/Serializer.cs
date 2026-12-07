@@ -3,12 +3,13 @@ using System.Globalization;
 using System.IO;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using UnityEngine;
 
 namespace DLS.Description
 {
 	public static class Serializer
 	{
+		public static Action<string> ErrorLogger;
+
 		public static string SerializeAppSettings(AppSettings settings) => Serialize(settings);
 		public static string SerializeChipDescription(ChipDescription description) => Serialize(description);
 		public static string SerializeProjectDescription(ProjectDescription description) => Serialize(description);
@@ -19,7 +20,7 @@ namespace DLS.Description
 
 		static JsonSerializerSettings CreateSerializationSettings()
 		{
-			JsonSerializerSettings settings = new();
+			JsonSerializerSettings settings = new JsonSerializerSettings();
 			settings.Converters.Add(new Vector2Converter());
 			settings.Converters.Add(new ColorConverter());
 			settings.Converters.Add(new DateTimeConverter());
@@ -28,8 +29,8 @@ namespace DLS.Description
 
 		static string Serialize(object obj)
 		{
-			using StringWriter stringWriter = new();
-			using CustomJsonTextWriter writer = new(stringWriter);
+			using StringWriter stringWriter = new StringWriter();
+			using CustomJsonTextWriter writer = new CustomJsonTextWriter(stringWriter);
 			writer.Formatting = Formatting.Indented;
 			writer.Indentation = 2;
 			writer.IndentChar = ' ';
@@ -48,14 +49,25 @@ namespace DLS.Description
 			}
 			catch (JsonException e)
 			{
-				Debug.LogError(e);
+				LogError(e.ToString());
 				return default;
 			}
 		}
 
-		class Vector2Converter : JsonConverter<Vector2>
+		static void LogError(string message)
 		{
-			public override void WriteJson(JsonWriter writer, Vector2 value, JsonSerializer serializer)
+			if (ErrorLogger != null)
+			{
+				ErrorLogger(message);
+				return;
+			}
+
+			Console.Error.WriteLine(message);
+		}
+
+		class Vector2Converter : JsonConverter<DlsVector2>
+		{
+			public override void WriteJson(JsonWriter writer, DlsVector2 value, JsonSerializer serializer)
 			{
 				const int digitCount = 5;
 				writer.WriteStartObject();
@@ -69,18 +81,18 @@ namespace DLS.Description
 				writer.WriteEndObject();
 			}
 
-			public override Vector2 ReadJson(JsonReader reader, Type objectType, Vector2 existingValue, bool hasExistingValue, JsonSerializer serializer)
+			public override DlsVector2 ReadJson(JsonReader reader, Type objectType, DlsVector2 existingValue, bool hasExistingValue, JsonSerializer serializer)
 			{
 				JObject obj = JObject.Load(reader);
-				return new Vector2((float)obj["x"], (float)obj["y"]);
+				return new DlsVector2((float)obj["x"], (float)obj["y"]);
 			}
 		}
 
-		class ColorConverter : JsonConverter<Color>
+		class ColorConverter : JsonConverter<DlsColor>
 		{
-			public override void WriteJson(JsonWriter writer, Color value, JsonSerializer serializer)
+			public override void WriteJson(JsonWriter writer, DlsColor value, JsonSerializer serializer)
 			{
-				JObject obj = new()
+				JObject obj = new JObject
 				{
 					{ "r", value.r },
 					{ "g", value.g },
@@ -90,10 +102,10 @@ namespace DLS.Description
 				obj.WriteTo(writer);
 			}
 
-			public override Color ReadJson(JsonReader reader, Type objectType, Color existingValue, bool hasExistingValue, JsonSerializer serializer)
+			public override DlsColor ReadJson(JsonReader reader, Type objectType, DlsColor existingValue, bool hasExistingValue, JsonSerializer serializer)
 			{
 				JObject obj = JObject.Load(reader);
-				Color col = new((float)obj["r"], (float)obj["g"], (float)obj["b"], (float)obj["a"]);
+				DlsColor col = new DlsColor((float)obj["r"], (float)obj["g"], (float)obj["b"], (float)obj["a"]);
 				return col;
 			}
 		}

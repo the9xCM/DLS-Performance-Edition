@@ -1,0 +1,71 @@
+# DESIGN_DECISIONS.md — DLS Performance Edition
+
+## D1. Clean Separation of Concerns (4-Layer Architecture)
+Exploiting upstream DLS's code-driven architecture (`UnityMain` + `AudioUnity` only in `DLS.unity`), we split the system into strictly decoupled layers:
+1. **Circuit Description & Serialization (`DLS.Description`)**:
+   - Replaces direct `UnityEngine.Vector2` / `UnityEngine.Color` / `FullScreenMode` fields with zero-dependency blittable structs `DlsVector2`, `DlsColor`, and `DlsFullScreenMode` whose JSON serialization (`{"x":..,"y":..}`, `{"r":..,"g":..,"b":..,"a":1}`, integer enum) is **byte-for-byte compatible** with stock DLS 2.1.6.
+   - Inside Unity builds (`#if UNITY_5_3_OR_NEWER`), implicit conversions between `DlsVector2`/`UnityEngine.Vector2` and `DlsColor`/`UnityEngine.Color` preserve source compatibility for existing rendering/UI code.
+2. **Platform Services & Persistence (`DLS.Core.Platform`, `DLS.Core.Persistence`)**:
+   - `IStoragePaths` / `IsolatedStoragePaths`: Prevents headless tests, diagnostics, and benchmarks from ever touching user projects in `%USERPROFILE%\AppData\LocalLow\SebastianLague\Digital-Logic-Sim`.
+   - `IKeyboardStateProvider` / `AtomicKeyboardState`: Replaces `SimKeyboardHelper`'s per-step `lock(KeyLookup)` + `UnityEngine.KeyCode` dependency with a lock-free `ulong` bitmask snapshot (`A-Z`, `0-9`, plus virtual key injection).
+   - `IRandomSource`: Supports unseeded `System.Random` (runtime) and deterministic seeded PRNG (`SeededRandomSource`) + `Pcg32` for reproducible differential testing.
+   - `ILogger` & `IAudioSink`: Abstract Unity `Debug.Log` and `AudioUnity` dependencies.
+3. **Simulation Core & Backend Abstraction (`DLS.Core.Simulation`)**:
+   - `ISimulationBackend` / `ISimulationInstance` decouple circuit compilation, stepping, pin/memory inspection, live editing (`SimModification`), and snapshotting from the frontend.
+   - Multiple interchangeable backends share the same differential snapshot contract (`SimulationSnapshot`).
+4. **Frontend (`Assets/Scripts/Game`, `Assets/Scripts/Graphics`, `Assets/Scripts/Seb`)**:
+   - Consumes `DLS.Core` and `DLS.Description` while retaining full UI, immediate-mode `SebVis` rendering, and Unity audio behavior.
+
+## D2. Toolchain & Unity Compatibility Strategy
+- **Core Compatibility Constraint**: Shared core libraries (`Dls.Core`) are explicitly compiled as **`netstandard2.1` with `<LangVersion>9.0</LangVersion>` and `<AllowUnsafeCode>true</AllowUnsafeCode>`** using the offline vendored `Newtonsoft.Json.dll` (`12.0.301`), matching Unity `6000.0.46f1`.
+- **SIMD / Native Execution Without Breaking Unity Mono**:
+  - Unity Mono (`netstandard2.1`) lacks `System.Runtime.Intrinsics` and `System.Numerics.BitOperations`.
+  - Rather than using `.NET 10`-only intrinsics in `Dls.Core`, hardware acceleration (AVX2, BMI1 `tzcnt`/`blsr`, BMI2, POPCNT) targets:
+    1. **Native x86-64 Zen 3 C Kernel (`native/dls_sim_native.c` -> `dls_sim_native.dll`)** compiled with `-O3 -march=znver3 -mavx2 -mbmi -mbmi2 -mpopcnt`, invoked via a single P/Invoke pointer (`IrNativeContext*`) from **both** standalone `.NET` and Unity Windows x64!
+    2. **Unity Burst Kernel (`Assets/Scripts/Simulation/Burst/BurstIrKernel.cs`)** guarded by `#if UNITY_BURST`, operating on the exact same unmanaged `IrNativeContext*` memory layout using `Unity.Burst.Intrinsics.X86`.
+
+## D3. Managed IR baseline and draft ABI
+
+The compiler emits an indexed chip hierarchy, 16-byte gate records, a 12-byte per-slot arrival span with signed 32-bit offset and count, and an ordered array of target slot IDs. Each pin owns a distinct slot. Live state includes per-pin arrival counts, winning sources, readiness, mutable child order and a separate memory arena. Schedule selection happens during real execution. Topology edits compile from the current graph instead of rerunning power-on initialization. The snapshot adapter synchronizes the edit graph with the managed arena.
+
+Signal storage reserves alignment padding and frees the original allocation. Managed x64 ABI revision 2 checks sizes and offsets for the draft native context and records. A future C or Burst consumer must validate its own layout and buffer dimensions before any calls. Unused dirty tables are unallocated. Retained payload reporting includes IR tables, runtime arrays, graph bindings, retained edit graph arrays, audio buffers and unmanaged slot reservation. It excludes runtime headers, caller-owned descriptions and unrelated process memory.
+
+## D4. Stock execution and optimization gates
+
+Each real frame consumes its System.Random reseed. Later arrivals consume PCG even with identical driven values. Arrivals stay ordered across hierarchy boundaries and feedback cuts. Readiness, cycle-breaking selection, adjacent swap checks, bus priority, floating masks, memory words and intermediate slots all remain visible to differential verification. Batch stepping runs every frame.
+
+An empty dirty set, unchanged signal, absence of contention, or distant clock edge alone leaves PRNG draws and scheduling unaccounted for. Future activity gating and idle folding need a proof for skipped propagation, metadata, stateful builtins and every relevant System.Random and PCG event. First-touch packing, exact slot aliasing, safe NAND wake-up filters, hierarchical dirty bitsets and SIMD are candidates to measure separately.
+
+## D5. Oracle and parity evidence
+
+The diagnostic assembly compiles the pinned simulator files unchanged. A serial host sets a seeded System.Random, feeds the original input interface, and stops the audio clock for deterministic comparison. The port stays instance-isolated and preserves stock operation order. Seeded stock and candidate runs compare exact packed pin states, ordered connections and source metadata, memories, schedules and readiness, clock and keyboard settings, random state and counters, and registered and smoothed audio. The comparison reports the first differing field and frame. ComputeObservableDigest remains suitable only for a fingerprint. See TEST_RESULTS.md for observed results and scope.
+
+## D6. Persistent compilation and lookup artifacts
+
+CC56785's PR #507 uses a recursive combinational classifier and a binary-input table of output words indexed by chip name. The source automatically considers up to 12 input bits and exposes optional caching up to 24 bits in its UI. Its runtime takes the normal path for tristated inputs, disables cached execution in view mode and clears the project cache on load. Generation enumerates inputs by stepping the live graph. The classifier skips same-chip edges in its cycle walk. These implementation choices motivate separate checks for true self-feedback, full-state equivalence and isolated compilation. [PR #507](https://github.com/SebLague/Digital-Logic-Sim/pull/507) · [Source changes](https://github.com/SebLague/Digital-Logic-Sim/pull/507/files)
+
+Define immutable artifacts by a canonical, dependency-aware structural SHA-256 digest. Hash the resolved builtin versions and transitive child hashes, pin widths and IDs, ordered child/pin/wire data, multiplicity, simulation-relevant configuration and serialized builtin parameters. Exclude presentation and paths once the compiler proves they do not affect the artifact. Include artifact kind, format/parser version, upstream semantic revision, compiler version, ABI, endianness and target features where applicable. Equivalent structures may reuse artifacts across projects and sessions. Dependency changes invalidate affected parent entries. Runtime RAM initialization, random streams, feedback choices and mutable gate state are per-instance.
+
+Use an explicit versioned header, validated bounds and a payload SHA-256. Publish only complete validated artifacts with a same-directory temporary file and an atomic rename. A missing, stale, truncated or corrupt entry is a cache miss and can be regenerated. Multiple producers may share a content key and must safely race to publish complete artifacts. Keep the store outside DLS saved projects. Configure disk and resident-byte budgets, evict unused artifacts, and evaluate mmap versus buffered loading and compression by artifact type. Background building operates on immutable input snapshots with cancellation and progress for expensive artifacts.
+
+Start with cached IR and dependency graphs. Add feedback/SCC results, cache-aware partitions and SIMD plans when the corresponding runtimes are verified. Executable artifacts need locally generated or otherwise trusted provenance and a matching CPU/ABI/codegen key. A checksum is only an integrity check. Defer native code caching until the code generator and native verification are mature.
+
+A pure combinational output function alone does not establish temporal equivalence. The strict path requires a proven equivalence for every supported packed input and arrival order, observable internal slot and transient, readiness, feedback/schedule effect and random draw. Evaluate small transition-equivalent partitions that can preserve these state changes. Isolate table generation from live state. Compare dense tables, bounded memoization, compiled logic and ordinary evaluation under measured load. Experimental Turbo may use settled-output substitutions only as a separate explicit opt-in, with its own cache namespace and per-backend measurements.
+
+## D7. Optimized managed replay and activity
+
+The managed signal arena uses bounded array access. Native alignment is evaluated separately by the ABI probe and aligned storage diagnostic. Each logical pin retains independent state and arrival history. For ordinary frames, an indexed array replays input propagation, builtin dispatch and output propagation in stock order. The tree scheduler remains the authority for first order, structural reorder and dynamic-reorder frames. A changed child order rebuilds the replay program in preallocated storage. A memory-only edit can rebuild layout without requesting a new stock order.
+
+A two-level dirty bitmap covers only side-effect-free builtins. A changed packed value marks the owning builtin dirty whether the arrival targets an input or an output. The first eval after compilation is unconditional. Consuming a clean bit can omit the pure computation and its output assignment because the existing value is already the expected one. Input and output propagation, per-frame reseeds, PCG calls, readiness, builtin state transitions and audio still run. This is gate evaluation gating. All measured frames execute.
+
+The compiler pre-counts active topology to size construction buffers. A topology edit can keep arrival edges to detached slots. Compiler lists retain growth for that case. The runtime replay uses the actual stock-selected order and therefore remains runtime state. Persistent caching will start from immutable graph and compiled layout artifacts, with instance memory, seed-dependent orders and dirty bits initialized per run.
+
+## D8. Native batching boundaries and immutable route artifacts
+
+Native replay shares mutable pin values, arrival records, readiness and dirty words with the managed IR host. A chunk ends before the next managed reorder boundary or the end of the caller's input batch. The host supplies up to 99 seeds using the existing System.Random and the kernel performs exactly one PCG reseed per real frame and one PCG draw for each later arrival. Dynamic feedback order and edit semantics stay with the tree scheduler. Native execution requires known builtin pin shapes and quiescent untimed audio. Unsupported operations route the entire instance through the retained managed interpreter. ABI validation checks the original context and companion layout before use.
+
+Wire compilation appends each source pin's target IDs consecutively in source order. A consecutive pin span therefore maps to one consecutive edge span. The native replay table directly visits those edges and uses a compiled source index for each edge. This removes the empty-source scan while preserving the position of every arrival, including ties and self-arrivals. Reorder passes rebuild the live replay table from current child order with preallocated buffers.
+
+The persistent artifact stores immutable native pin metadata, chip-to-gate indices and source indices by arrival. Structural hashing covers ordered resolved chips, gates, pins, children and targets, with no project names or runtime pin values in the identity. Version, content key, expected lengths and SHA-256 payload are checked before the loaded records are validated against current IR bindings. Cache writes use a same-directory temporary file followed by atomic publication. Graph construction, mutable memory, live order, PRNG state and dirty bits stay outside the artifact. Early measurements favor in-memory compilation. Cache use remains opt-in for evaluation and extension to more expensive artifacts.
+
+Physical slot coalescing requires a storage-ownership proof. The lab variant pooled only disconnected non-root inputs with no arrival writes, retained all logical pin metadata and materialized state for managed handback. The indirection and synchronization costs exceeded its storage savings on RAM-sync. Delivery keeps independent slots for current routes.

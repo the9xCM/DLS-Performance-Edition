@@ -1,0 +1,270 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using DLS.Core.Persistence;
+using DLS.Core.Simulation;
+using DLS.Core.Simulation.Reference;
+using DLS.Core.Simulation.Backends;
+using DLS.Core.Simulation.IR;
+using DLS.Description;
+using Dls.Diagnostics;
+
+// [DEV DIAGNOSTIC] Engineering checks. Independent qualification is maintained separately.
+var builtins = BuiltinChipCatalogue.CreateAllBuiltinChipDescriptions();
+var library = new CoreChipLibrary(Array.Empty<ChipDescription>(), builtins);
+IrNativeAbi.ValidateManagedX64Layout();
+Console.WriteLine($"[DEV DIAGNOSTIC] Managed x64 ABI revision {IrNativeAbi.Revision} field offsets and sizes match.");
+using (var aligned = new AlignedIrSlots(new uint[] { 11, 22, 33 }))
+{
+	if (!aligned.IsAligned || aligned[1] != 22 || aligned.AllocatedBytes != 75)
+		throw new Exception("[DEV DIAGNOSTIC] Invalid slot alignment, contents or allocation accounting.");
+}
+CheckWideFanout();
+Console.WriteLine("[DEV DIAGNOSTIC] 64-byte slot alignment and 65,536 ordered arrivals verified.");
+
+var backends = new List<ISimulationBackend> { new ReferenceSimulationBackend(), new CompactIrManagedBackend() };
+var scalar = new NativeScalarBackend();
+if (scalar.IsAvailable) backends.Add(scalar);
+else if (args.Contains("--require-native")) throw new Exception("[DEV DIAGNOSTIC] Native scalar ABI/library unavailable.");
+var lowercaseKey = WrapBuiltin(builtins.Single(c => c.ChipType == ChipType.Key));
+lowercaseKey.Name = "Lowercase key data";
+lowercaseKey.SubChips[0].InternalData = new uint[] { 'k' };
+var scenarios = builtins.Select(WrapBuiltin).Append(lowercaseKey).Append(FeedbackCircuit())
+	.Append(OutputOverwriteCircuit(builtins.Single(c => c.ChipType == ChipType.Nand)))
+	.Append(SelfArrivalCircuit()).ToArray();
+string projectPath = args.FirstOrDefault(arg => arg != "--require-native")
+	?? Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../TestData/Projects/MainTest"));
+var mainTest = ProjectRepository.LoadFromDirectory(projectPath);
+ChipDescription rom = builtins.Single(c => c.ChipType == ChipType.Rom_256x16);
+var romRoot = WrapBuiltin(rom);
+foreach (ISimulationBackend backend in backends)
+{
+	int compared = 0;
+	foreach (int seed in new[] { 1234, -71237 })
+		foreach (ChipDescription scenario in scenarios)
+			compared += DifferentialRun.CompareWithStock(scenario, library, backend, seed, 205, 7);
+	Console.WriteLine($"[DEV DIAGNOSTIC] Stock/{backend.Kind} synthetic parity, {compared:N0} full snapshots across {scenarios.Length} circuits and 2 seeds.");
+
+	compared = 0;
+	foreach (string name in mainTest.Description.AllCustomChipNames)
+		compared += DifferentialRun.CompareWithStock(mainTest.Library.GetChipDescription(name), mainTest.Library,
+			backend, 21, 12, mainTest.Description.Prefs_SimStepsPerClockTick);
+	Console.WriteLine($"[DEV DIAGNOSTIC] Stock/{backend.Kind} MainTest parity, {compared:N0} full snapshots across {mainTest.Description.AllCustomChipNames.Length} circuits.");
+
+	using var stock = new StockOracle(romRoot, library, 6, 7);
+	using var candidate = backend.CreateInstance(romRoot, library, new SimulationOptions { Seed = 6, StepsPerClockTransition = 7 });
+	var full = Enumerable.Range(0, 256).Select(x => (uint)(x + 1)).ToArray();
+	stock.UpdateMemory(1, full);
+	candidate.TryUpdateSubChipInternalState(1, full);
+	Exception stockFailure = Observe(() => stock.UpdateMemory(1, new uint[] { 999 }));
+	Exception candidateFailure = Observe(() => candidate.TryUpdateSubChipInternalState(1, new uint[] { 999 }));
+	if (stockFailure is not ArgumentException || candidateFailure?.GetType() != stockFailure.GetType())
+		throw new Exception($"[DEV DIAGNOSTIC] Short memory update. Stock {stockFailure?.GetType().Name}, {backend.Kind} {candidateFailure?.GetType().Name ?? "accepted"}.");
+	DifferentialRun.AssertMatch("short memory update leaves memory unchanged", stock.CaptureSnapshot(), candidate.CaptureSnapshot());
+	CheckLiveEdits(stock, candidate, rom);
+	Console.WriteLine($"[DEV DIAGNOSTIC] {backend.Kind} short memory update matches stock exception and preserves all words.");
+}
+
+foreach (ISimulationBackend backend in backends)
+{
+	var agreement = new ChipDescription
+	{
+		Name = "Agreeing drivers", InputPins = new[] { RootPin(1000, PinBitCount.Bit1), RootPin(1001, PinBitCount.Bit1) },
+		OutputPins = new[] { RootPin(2000, PinBitCount.Bit1) }, SubChips = Array.Empty<SubChipDescription>(),
+		Wires = new[] { Wire(1000, 1000, 2000, 2000), Wire(1001, 1001, 2000, 2000) }
+	};
+	using var stock = new StockOracle(agreement, library, 42, 7);
+	using var candidate = backend.CreateInstance(agreement, library,
+		new SimulationOptions { Seed = 42, StepsPerClockTransition = 7, EnableIdleSkipping = true });
+	for (int pin = 0; pin < 2; pin++)
+	{
+		stock.SetInput(pin, 1);
+		candidate.SetRootInput(pin, 1);
+	}
+	const int steps = 205;
+	for (int i = 0; i < steps; i++) stock.Step();
+	var batch = candidate.StepBatch(steps);
+	var expected = stock.CaptureSnapshot();
+	var actual = candidate.CaptureSnapshot();
+	if (batch.RealSteps != steps || batch.IdleSkippedSteps != 0 || expected.PcgBoolCalls != steps)
+		throw new Exception("[DEV DIAGNOSTIC] Agreeing drivers require one PCG draw in every real frame.");
+	DifferentialRun.AssertMatch(agreement.Name, expected, actual);
+	if (backend.Kind == SimulationBackendKind.NativeScalar)
+	{
+		var metrics = candidate.GetMetrics();
+		if (metrics.NativeSteps != 202 || metrics.NativeBatches != 3)
+			throw new Exception("[DEV DIAGNOSTIC] Scalar batches must stop at all three stock reorder boundaries.");
+		candidate.Reset(42);
+		candidate.SetRootInput(0, 1);
+		candidate.SetRootInput(1, 1);
+		candidate.StepBatch(steps);
+		DifferentialRun.AssertMatch("native restart with same seed", expected, candidate.CaptureSnapshot());
+	}
+	actual.PcgBoolCalls--;
+	if (SnapshotComparison.FindFirst(expected, actual)?.Location != "PCG calls")
+		throw new Exception("[DEV DIAGNOSTIC] Full comparison missed a non-signal difference.");
+	Console.WriteLine($"[DEV DIAGNOSTIC] {backend.Kind} live edits and {steps}-frame agreeing-driver batch verified.");
+}
+
+if (scalar.IsAvailable) CheckPersistentCache(scalar, library);
+
+static void CheckPersistentCache(ISimulationBackend scalar, CoreChipLibrary library)
+{
+	string cache = Path.Combine(Path.GetTempPath(), "dls-ir-dev-" + Guid.NewGuid().ToString("N"));
+	string entries = Path.Combine(cache, "dls-scalar-ir-v1");
+	try
+	{
+		ChipDescription chip = SelfArrivalCircuit();
+		var options = new SimulationOptions { Seed = 7, StepsPerClockTransition = 9, IrCacheDirectory = cache };
+		SimulationSnapshot baseline = Run(chip, 0, 1);
+		chip.Name = "Same structure in a different project";
+		DifferentialRun.AssertMatch("cross-project native artifact", baseline, Run(chip, 1, 0));
+		string path = Directory.GetFiles(entries, "*.bin").Single();
+		byte[] file = File.ReadAllBytes(path);
+		file[^1] ^= 1;
+		File.WriteAllBytes(path, file);
+		DifferentialRun.AssertMatch("corrupt native artifact recovery", baseline, Run(chip, 0, 1));
+		DifferentialRun.AssertMatch("regenerated native artifact", baseline, Run(chip, 1, 0));
+
+		chip.Wires[0] = Wire(1000, 1000, 2000, 2000);
+		Run(chip, 0, 1);
+		if (Directory.GetFiles(entries, "*.bin").Length != 2)
+			throw new Exception("[DEV DIAGNOSTIC] Structural change did not produce a separate native artifact.");
+		Console.WriteLine("[DEV DIAGNOSTIC] Native artifact reused across names, regenerated after corruption, and invalidated by a wiring change.");
+
+		SimulationSnapshot Run(ChipDescription root, long hits, long misses)
+		{
+			using var instance = scalar.CreateInstance(root, library, options);
+			instance.SetRootInput(0, 3);
+			instance.StepBatch(205);
+			SimulationMetrics metrics = instance.GetMetrics();
+			if (metrics.IrCacheHits != hits || metrics.IrCacheMisses != misses || metrics.NativeSteps != 202)
+				throw new Exception("[DEV DIAGNOSTIC] Unexpected cache or native execution counters.");
+			return instance.CaptureSnapshot();
+		}
+	}
+	finally
+	{
+		if (Directory.Exists(entries))
+		{
+			foreach (string entry in Directory.GetFiles(entries)) File.Delete(entry);
+			Directory.Delete(entries);
+		}
+		if (Directory.Exists(cache)) Directory.Delete(cache);
+	}
+}
+
+static void CheckWideFanout()
+{
+	const int count = 65536;
+	var root = new RefSimChip();
+	var source = new RefSimPin(1, true, root);
+	var target = new RefSimPin(2, false, root) { numInputConnections = count };
+	root.InputPins = new[] { source };
+	root.OutputPins = new[] { target };
+	source.ConnectedTargetPins = Enumerable.Repeat(target, count).ToArray();
+	CircuitIr program = CircuitIrCompiler.Compile(root, out _, out _);
+	if (program.SlotMeta[0].ConsCount != count || program.ArrivalTargets.Length != count
+		|| program.ArrivalTargets.Any(slot => slot != 1))
+		throw new Exception("[DEV DIAGNOSTIC] Fanout was truncated or miscompiled.");
+}
+
+static void CheckLiveEdits(StockOracle stock, ISimulationInstance candidate, ChipDescription rom)
+{
+	Advance("before edits");
+	Modify(new SimModificationRequest { Kind = SimModificationKind.AddPin, PinId = 2010, IsInputPin = true });
+	Modify(new SimModificationRequest { Kind = SimModificationKind.AddSubChip, SubChipId = 2, SubChipDesc = rom, SubChipInternalData = new uint[256] });
+	var connect = new SimModificationRequest
+	{
+		Kind = SimModificationKind.AddConnection, SourcePin = new PinAddress(2010, 2010),
+		TargetPin = new PinAddress(2, rom.InputPins[0].ID)
+	};
+	Modify(connect);
+	stock.SetInput(1, 5);
+	candidate.SetRootInputByPinId(2010, 5);
+	Advance("connected added ROM");
+	Modify(new SimModificationRequest
+	{
+		Kind = SimModificationKind.UpdateInternalState, TargetChipPath = new[] { 2 },
+		NewInternalState = Enumerable.Repeat(0xCAFEu, 256).ToArray()
+	});
+	Advance("live full memory update");
+	Modify(new SimModificationRequest { Kind = SimModificationKind.RemoveSubChip, SubChipId = 2 });
+	Advance("removed ROM with a surviving inbound edge");
+	Modify(new SimModificationRequest { Kind = SimModificationKind.RemovePin, PinId = 1000 });
+	Advance("removed first input and preserved remaining input identity");
+
+	void Modify(SimModificationRequest change)
+	{
+		stock.ApplyModification(change);
+		candidate.ApplyModification(change);
+		DifferentialRun.AssertMatch(change.Kind.ToString(), stock.CaptureSnapshot(), candidate.CaptureSnapshot());
+	}
+
+	void Advance(string name)
+	{
+		stock.Step();
+		candidate.Step();
+		DifferentialRun.AssertMatch(name, stock.CaptureSnapshot(), candidate.CaptureSnapshot());
+	}
+}
+
+static Exception Observe(Action action)
+{
+	try { action(); return null; }
+	catch (Exception error) { return error; }
+}
+
+static ChipDescription WrapBuiltin(ChipDescription builtin)
+{
+	var inputs = builtin.InputPins.Select((p, i) => RootPin(1000 + i, p.BitCount)).ToArray();
+	var outputs = builtin.OutputPins.Select((p, i) => RootPin(2000 + i, p.BitCount)).ToArray();
+	var wires = builtin.InputPins.Select((p, i) => Wire(inputs[i].ID, inputs[i].ID, 1, p.ID))
+		.Concat(builtin.OutputPins.Select((p, i) => Wire(1, p.ID, outputs[i].ID, outputs[i].ID))).ToArray();
+	return new ChipDescription
+	{
+		Name = "Builtin " + builtin.Name, ChipType = ChipType.Custom, InputPins = inputs, OutputPins = outputs,
+		SubChips = new[] { Child(builtin.Name, 1, BuiltinChipCatalogue.CreateDefaultInstanceData(builtin.ChipType)) },
+		Wires = wires
+	};
+}
+
+static ChipDescription FeedbackCircuit() => new()
+{
+	Name = "Feedback and repeated arrival", ChipType = ChipType.Custom,
+	InputPins = new[] { RootPin(1000, PinBitCount.Bit1), RootPin(1001, PinBitCount.Bit1) },
+	OutputPins = new[] { RootPin(2000, PinBitCount.Bit1) },
+	SubChips = new[] { Child("NAND", 1), Child("NAND", 2) },
+	Wires = new[]
+	{
+		Wire(1000, 1000, 1, 0), Wire(1000, 1000, 1, 0),
+		Wire(1001, 1001, 2, 0), Wire(2, 2, 1, 1),
+		Wire(1, 2, 2, 1), Wire(1, 2, 2000, 2000), Wire(2, 2, 2000, 2000)
+	}
+};
+
+static PinDescription RootPin(int id, PinBitCount width) => new() { ID = id, BitCount = width };
+static ChipDescription SelfArrivalCircuit() => new()
+{
+	Name = "Repeated self arrival before fanout",
+	InputPins = new[] { RootPin(1000, PinBitCount.Bit4) },
+	OutputPins = new[] { RootPin(2000, PinBitCount.Bit4) },
+	SubChips = Array.Empty<SubChipDescription>(),
+	Wires = new[] { Wire(1000, 1000, 1000, 1000), Wire(1000, 1000, 1000, 1000), Wire(1000, 1000, 2000, 2000) }
+};
+
+static ChipDescription OutputOverwriteCircuit(ChipDescription nand)
+{
+	var root = WrapBuiltin(nand);
+	root.Name = "Wire arrival overwrites a builtin output before evaluation";
+	root.Wires = root.Wires.Append(Wire(1000, 1000, 1, nand.OutputPins[0].ID)).ToArray();
+	return root;
+}
+
+static SubChipDescription Child(string name, int id, uint[] data = null) =>
+	new() { Name = name, ID = id, InternalData = data };
+static WireDescription Wire(int from, int source, int to, int target) => new()
+{
+	SourcePinAddress = new PinAddress(from, source), TargetPinAddress = new PinAddress(to, target)
+};

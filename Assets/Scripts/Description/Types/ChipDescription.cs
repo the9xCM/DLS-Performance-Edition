@@ -1,5 +1,4 @@
 using System;
-using UnityEngine;
 
 namespace DLS.Description
 {
@@ -14,8 +13,8 @@ namespace DLS.Description
 		public string Name;
 		public NameDisplayLocation NameLocation;
 		public ChipType ChipType;
-		public Vector2 Size;
-		public Color Colour;
+		public DlsVector2 Size;
+		public DlsColor Colour;
 		public PinDescription[] InputPins;
 		public PinDescription[] OutputPins;
 		public SubChipDescription[] SubChips;

@@ -1,0 +1,40 @@
+# Engineering task queue
+
+## Completed foundation
+
+1. Established an offline-restorable .NET Standard 2.1 / C# 9 core and .NET 10 hosts.
+2. Audited the Unity description boundary. Verified stock JSON round trips and executed the pinned stock simulator alongside the reference port.
+3. Added field-by-field differential diagnostics and fixed discrepancies before implementing the full-evaluation managed IR backend.
+4. Verified managed IR against stock for the recorded development workload. Checked wide fanout, alignment, managed ABI layout and payload accounting. Recorded baseline measurements and the first optimization experiment.
+
+## Active after the foundation
+
+1. Expand stock differential coverage to longer seeded traces, nested feedback, repeated edits and order-sensitive fanout, keeping diagnostics distinct from independent qualification. Perform genuine Unity 6000.0.46f1 import and compile when available.
+2. Profile IR startup and per-frame cost. Introduce one managed optimization per change with per-frame parity and measured before/after results. Start with cheap deterministic metadata/layout changes, then evaluate hierarchical dirty bitsets, sound activity gating and cache-aware layouts. Idle-step folding requires a proof covering every ordered arrival, per-frame System.Random draw, PCG draw, schedule check and visible state transition.
+3. Stage native AVX2/BMI1/BMI2/POPCNT and Unity Burst kernels behind the verified managed path. Validate the cross-language ABI version, sizes, offsets, buffer lengths and alignment before calls. Run the same full-state differential traces against each new implementation.
+
+## Cache research and staged implementation
+
+4. Use [CC56785's PR #507](https://github.com/SebLague/Digital-Logic-Sim/pull/507) as a technical reference. Analyze eligibility and exact transition effects in our verified backend. Freeze agreed semantic and trace fixtures before prototyping table-based execution.
+5. Prototype structural SHA-256 keys and versioned, immutable disk artifacts for compiled IR and dependency graphs. Test cross-project and cross-session reuse, transitive invalidation and equivalent regenerated artifacts. Exercise concurrent publication, truncation, checksum mismatch, recovery and cache-disabled operation against stock.
+6. Add feedback analysis, cache-aware partitions and SIMD plans as separately versioned artifact types. Measure cold build/open, warm cache lookup/load, working set and steady-state SPS. Investigate mmap and compression independently. Use configurable size limits, automatic eviction, cancellation-aware background compilation and progress reporting.
+7. Compare partitioned LUTs, explicit gate execution and compiled native logic. Use actual input representation, row size and measured residency to size partitions for Zen 3. Add proven transition-equivalent tables to the strict backend only after full-state parity. Evaluate behavioral substitutions solely for an explicitly opt-in Experimental Turbo backend.
+8. Investigate locally generated native machine-code artifacts after the native kernel and format checks mature. Include code generator, platform, CPU features, ABI and runtime compatibility in the key. Validate provenance before executable mapping. Compare with shared AVX2 kernels and Burst under matched conditions.
+
+The pinned upstream simulator remains the oracle. Preserve independent qualification authorship and original user projects. Record every observed result in `TEST_RESULTS.md`.
+
+## Managed performance milestone
+
+1. Completed representative baseline sampling and matched per-change measurements for managed array slots, stock-order replay, pure-gate dirty tracking and compiler capacity sizing.
+2. Reproduce hardware cache counters under an environment with PMU recording access. Extend profiling to longer dense traces and direct RAM/ROM/display-heavy fixtures. Verify post-optimization performance on any independently supplied workloads only through the established qualification process.
+3. Evaluate ordered-propagation record packing and first-touch layout. Require an explicit phase-availability proof for physical slot aliasing. Retain exact pin-level differential coverage, including self-arrivals, late inputs, output overwrites and topology edits.
+4. Extract immutable topology and layout for a first persistent cache format. Keep the live schedule, generated RAM contents and arrival/dirty state per instance. Verify cold and warm loads before adding SIMD or code artifacts.
+5. Use the executed revision 2 C ABI probe as a starting point for a runtime version and buffer handshake. Add only measured, parity-checked native Zen 3 and Burst kernels. Unity execution remains blocked until the pinned Editor is available.
+
+## Native and persistence follow-up
+
+1. Native scalar proof, host-batched RNG and ordered delivery plans are in place. Preserve the portable library as the baseline and the managed evaluator as fallback. Check platform capability, native frame counts and full snapshots for each new kernel or ISA.
+2. Profile a safe mixed batch interface for dense per-frame input patterns. Evaluate native Pulse and memory builtins with explicit bounds and exact stock error and edit behavior. Add native audio or keyboard only with equivalent host observability.
+3. Keep target-specific instructions tied to measurements. Benchmark full-width SIMD strategies only on independent work with enough occupancy. Investigate cache counters in a WPR-capable environment with PMU privileges. The current environment provides only sampled stacks, counts and process-memory evidence.
+4. Extend persistent immutable artifact coverage only when warm reuse pays for hashing and validation. Add cache budget and eviction, version compatibility and clean invalidation before enabling persistence by default.
+5. Revisit physical aliasing with a stronger feasible equivalence class. The disconnected-input experiment was correct but did not pay for projection and shadow storage. Keep independent pin metadata and preserve boundary reads.

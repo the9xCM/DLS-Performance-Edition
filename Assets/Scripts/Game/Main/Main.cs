@@ -23,6 +23,7 @@ namespace DLS.Game
 
 		public static void Init(AudioState audioState)
 		{
+			Serializer.ErrorLogger = message => Debug.LogError(message);
 			SavePaths.EnsureDirectoryExists(SavePaths.ProjectsPath);
 			SaveAndApplyAppSettings(Loader.LoadAppSettings());
 			Main.audioState = audioState;
@@ -51,9 +52,9 @@ namespace DLS.Game
 			ActiveAppSettings = newSettings;
 			Saver.SaveAppSettings(newSettings);
 			// Apply settings to app
-			int width = newSettings.fullscreenMode is FullScreenMode.Windowed ? newSettings.ResolutionX : FullScreenResolution.x;
-			int height = newSettings.fullscreenMode is FullScreenMode.Windowed ? newSettings.ResolutionY : FullScreenResolution.y;
-			Screen.SetResolution(width, height, newSettings.fullscreenMode);
+			int width = newSettings.fullscreenMode is DlsFullScreenMode.Windowed ? newSettings.ResolutionX : FullScreenResolution.x;
+			int height = newSettings.fullscreenMode is DlsFullScreenMode.Windowed ? newSettings.ResolutionY : FullScreenResolution.y;
+			Screen.SetResolution(width, height, (FullScreenMode)newSettings.fullscreenMode);
 			QualitySettings.vSyncCount = newSettings.VSyncEnabled ? 1 : 0;
 		}
 

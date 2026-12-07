@@ -1,5 +1,3 @@
-using UnityEngine;
-
 namespace DLS.Description
 {
 	public struct SubChipDescription
@@ -7,7 +5,7 @@ namespace DLS.Description
 		public string Name;
 		public int ID; // Unique within parent chip. ID > 0
 		public string Label;
-		public Vector2 Position;
+		public DlsVector2 Position;
 		public OutputPinColourInfo[] OutputPinColourInfo;
 
 		// Arbitrary data for specific chip types:
@@ -17,7 +15,7 @@ namespace DLS.Description
 		// Otherwise is null
 		public uint[] InternalData;
 
-		public SubChipDescription(string name, int id, string label, Vector2 position, OutputPinColourInfo[] outputPinColInfo, uint[] internalData = null)
+		public SubChipDescription(string name, int id, string label, DlsVector2 position, OutputPinColourInfo[] outputPinColInfo, uint[] internalData = null)
 		{
 			Name = name;
 			ID = id;

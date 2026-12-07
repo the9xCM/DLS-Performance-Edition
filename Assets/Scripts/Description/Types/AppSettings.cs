@@ -1,20 +1,18 @@
-using UnityEngine;
-
 namespace DLS.Description
 {
 	public struct AppSettings
 	{
 		public int ResolutionX;
 		public int ResolutionY;
-		public FullScreenMode fullscreenMode;
+		public DlsFullScreenMode fullscreenMode;
 		public bool VSyncEnabled;
 
 		public static AppSettings Default() =>
-			new()
+			new AppSettings
 			{
 				ResolutionX = 1920,
 				ResolutionY = 1080,
-				fullscreenMode = FullScreenMode.FullScreenWindow,
+				fullscreenMode = DlsFullScreenMode.FullScreenWindow,
 				VSyncEnabled = true
 			};
 	}

@@ -292,7 +292,7 @@ namespace DLS.Graphics
 
 
 			// Draw outline and body
-			Draw.Quad(pos, desc.Size + Vector2.one * ChipOutlineWidth, outlineCol);
+			Draw.Quad(pos, (Vector2)desc.Size + Vector2.one * ChipOutlineWidth, outlineCol);
 			Draw.Quad(pos, desc.Size, chipCol);
 
 			// Mouse over detection

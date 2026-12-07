@@ -1,5 +1,3 @@
-using UnityEngine;
-
 namespace DLS.Description
 {
 	public enum WireConnectionType
@@ -16,6 +14,6 @@ namespace DLS.Description
 		public WireConnectionType ConnectionType;
 		public int ConnectedWireIndex;
 		public int ConnectedWireSegmentIndex;
-		public Vector2[] Points;
+		public DlsVector2[] Points;
 	}
 }

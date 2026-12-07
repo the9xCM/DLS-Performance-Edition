@@ -1,0 +1,36 @@
+# Engineering state
+
+**Updated December 6, 2026**
+
+## Environment and provenance
+
+- Windows x64 host and target AMD Ryzen 5 5600 (Zen 3, 6C/12T, AVX2, BMI1/BMI2, POPCNT, 32 MiB L3).
+- .NET SDK 10.0.400 and runtime 10.0.11 were used. The SDK installation lacked the .NET Standard 2.1 pack. NuGet was unreachable from the restricted shell, so the official Microsoft NETStandard.Library.Ref 2.1.0 package was downloaded separately and restored from a local feed.
+- Prior handoff inventory lists MinGW64 GCC 16.1.0 at `C:/msys64/mingw64/bin/gcc.exe` and MSVC Build Tools 14.44.35207. Native compilation and execution were outside this pass.
+- Unity Editor 6000.0.46f1 is unavailable in this environment. Unity import, Editor/Player compilation and Burst AOT remain unverified.
+- The pinned upstream baseline is `7aeb66ddff44f916ff7fafb043ab4476ef4409fe`, tagged `upstream-dls-2.1.6`. The original simulator files remain authoritative. The local, gitignored lucasBertola reference checkout at `9f9caa2` remains available for research.
+
+## Current implementation
+
+- Four-project standalone solution. The shared C# 9 core targets .NET Standard 2.1 and the CLI and diagnostic hosts target .NET 10.
+- Unity settings, wire arrays and mixed description vector/color call sites were audited and adapted. Serializer error logging is wired in the Unity frontend, and the frontend still uses the upstream simulator.
+- The diagnostic host compiles the unchanged upstream sources with controlled input, a seeded random stream and a stopped audio clock. Reference parity corrections include whole-buffer memory updates, saved-key case and the exact operation order of audio gain calculations.
+- The managed compiler and interpreter use indexed chips, gate operations, ordered arrivals, per-chip schedules and managed signal storage. Topology edits and snapshots synchronize with an edit graph. Each real frame reseeds PCG from System.Random and processes every arrival in order. Instances use a single simulation writer, with atomic keyboard input.
+- Managed x64 ABI revision 2 checks record sizes and offsets. Alignment, fanout beyond 65,535 targets and retained backend payload have developer diagnostics. Native step execution and a runtime ABI handshake remain pending.
+- The headless CLI provides stock-vs-reference and stock-vs-IR verification plus a baseline benchmark. Its project reads are read-only. The development suite uses MainTest and synthetic circuits. The original SUBLEQ-16 and TTA32 projects and independent qualification remain protected under AGENTS.md.
+- Development diagnostics are green for the recorded coverage. See `TEST_RESULTS.md` for results, failed checks and the rejected slot-access optimization. Unity validation and independent qualification remain outstanding.
+
+## Managed performance phase
+
+- Measured the reference and managed IR on ALU-8, MEM-256, RAM-sync, DISP-7 and BuzzTest. Sampled stacks show traversal and its inlined propagation and evaluation dominate the larger cases. The benchmark now exposes real and logically advanced frames, actual builtin executions, random draws, schedule swaps, stepping and startup allocations, full construction time, IR compile time and memory footprints.
+- Retained managed arrays for live pin values, linear replay of the current stock order on normal frames, a two-level dirty bitset for pure builtin evaluation, and pre-sized IR compiler buffers. All propagation and random handling still run each real frame. Reorder passes and every eligible dynamic-reorder frame use the original managed IR tree walk.
+- The reference backend, stock oracle sources and existing development comparison fields are preserved. The new developer fixtures exercise output overwrite and repeated self-arrival cases.
+- GCC 16.1.0 compiled and executed the draft revision 2 C ABI probe with Zen 3 flags. Its result covers layout only. Native simulator execution and Burst remain future work.
+- EventPipe stack capture succeeded. WPR hardware-counter attempts returned access denied in both execution contexts. Cache-miss rates are unavailable here. Working-set measurements and scaling across smaller and larger circuits are recorded separately.
+
+## Scalar native execution and compiled artifacts
+
+- The Windows x64 scalar backend is independent of the default managed selector. It runs ordinary intervals through the revision 2 IR context and versioned scalar companion ABI. The host handles initialization and every stock reorder boundary. Eligible ordinary intervals use the original System.Random reseeds and native ordered PCG consuming arrivals. Buzzer, keyboard, pulse, RAM, ROM and display-memory operations can take the existing managed path. The C kernel runs NAND, tristate, clock, bus, merge and split operations plus stock no-ops.
+- Flat native arrival ranges are retained. The profiling pass found that propagation and schedule replay dominate MEM-256 despite the reduction in gate evaluations. Physical aliasing over immutable disconnected input cells passed parity in a separate experiment. RAM-sync shared 28 cells and took a throughput and memory hit, so the implementation was removed from the delivered kernel.
+- An explicitly configured persistent cache stores the immutable native pin, gate and route-source tables. It checks the structural SHA-256 key, format and payload checksum, then validates semantic binding before publishing buffers to the kernel. It uses atomic file publication and treats corruption as a miss. This is the first cached IR artifact, with graph construction, live schedule and instance state still per instance.
+- The portable scalar DLL remains the default native build. The Zen 3 build is independently selectable and checks CPU and OS feature support during the handshake. Burst, broader stateful native coverage and a standalone cache for the whole IR remain pending.

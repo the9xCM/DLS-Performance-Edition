@@ -71,3 +71,14 @@ crashlytics-build.properties
 /[Aa]ssets/[Ss]treamingAssets/aa/*
 /.idea
 /.vsconfig
+
+# Local reference checkouts and standalone .NET / native build outputs
+/.references/
+/src/**/bin/
+/src/**/obj/
+/build/
+/isolated-storage/
+
+# Standalone .NET projects are maintained source files
+!/src/**/*.csproj
+!/src/*.sln

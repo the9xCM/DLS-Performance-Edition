@@ -1,0 +1,135 @@
+# Measured verification and benchmarks
+
+All results are from actual execution on December 6, 2026. These are development diagnostics. Independent qualification was neither authored nor run.
+
+## Standalone and differential checks
+
+- `dotnet build src/DlsPerformanceEdition.sln -c Release` with a local Microsoft targeting-pack feed and serial MSBuild exited 0 with zero warnings and errors. `Dls.Core` compiled for `netstandard2.1` with C# 9 and the three host projects for `net10.0`.
+- Running `Dls.Tests` exited 0. Each of the reference and managed IR backends matched unchanged stock across 13,184 full snapshots over 32 synthetic circuits at 2 seeds and 650 over 50 MainTest circuits. Synthetic traces run for 205 real frames after initial capture. MainTest traces run for 12 frames after initial capture.
+- Both backends matched short ROM write failure and preserved the destination; the live edit diagnostic passed. A 205-frame agreeing-driver batch consumed 205 PCG draws with zero skipped frames. The comparer detected a deliberately altered PCG count even with matching signal state.
+- Managed x64 ABI revision 2 sizes and offsets passed. A developer probe verified 64-byte aligned slot storage and a compiled span with 65,536 ordered arrivals.
+- The headless help command ran successfully. `verify-ir TestData/Projects/MainTest ALU-8 205 21` matched 206 snapshots against stock.
+- A separate scratch comparison used the pinned stock serializer with minimal Unity type shims and the current DLS serializer. All 53 TestData JSON inputs emitted identical canonical JSON across both serializers, including cross-loads. This is headless codec evidence.
+
+## Observed failures and corrections
+
+- Initial restore failed with NU1801/NU1101. The SDK lacked `NETStandard.Library.Ref` and the shell could not resolve NuGet. The official 2.1.0 targeting package resolved it through a local feed. The unloaded service control manager affected `dotnet --info`. The sandbox required a workspace CLI home for template creation and serial, non-shared MSBuild for the solution build.
+- The upstream diagnostic adapter initially failed to compile by treating a stock pin-state method as a constant. The adapter was corrected and the stock source stayed byte-identical.
+- Stock comparison stopped at frame 2 on BUZZER gain rounding. Matching the operation order in the pinned helpers fixed the first divergence. Stock then exposed a short ROM write accepted by the reference and a lowercase saved key accepted at frame 1. Both were corrected and retested.
+- Unity compilation, Burst, C/managed ABI correspondence and original user workloads were not executed.
+
+## MainTest ALU-8 baseline
+
+`benchmark TestData/Projects/MainTest ALU-8 50000 21` with .NET 10.0.11 Release on this Windows x64 host. Each sample uses 1,024 warm-up steps, 50,000 measured real steps, seed 21 and identical fixed seeded inputs. Benchmark comparisons occur outside the timed interval. All final full-state comparisons passed. The circuit had 396 builtin gates, 2,134 slots and 1,609 IR arrival edges. Retained managed backend payload was estimated at 405,100 bytes, excluding VM headers, caller-owned descriptions and allocator/OS overhead.
+
+| Variant | Reference SPS across three runs | Managed IR SPS across three runs |
+| --- | --- | --- |
+| Baseline | 75,322 / 73,447 / 72,951 | 47,026 / 47,364 / 47,771 |
+| One slot lease and span per batch | 66,883 / 72,481 / 75,155 | 45,666 / 46,535 / 47,726 |
+
+The slot-lease experiment was checked separately against stock and retained full-state parity, including edits and the agreeing-driver batch. The benchmark did not establish a throughput gain. Per-access slot handling was restored. These samples establish a slower but verified managed IR baseline for this workload.
+
+## Managed performance phase
+
+### Method
+
+The host CPU was verified as an AMD Ryzen 5 5600. All timing runs used Release on .NET 10.0.11, seed 21, 2,048 warm-up frames and separate processes for each variant. Tiered compilation was disabled in the repeated timing runs to avoid tier transitions within the measurement. Switching input holds each of 32 seeded patterns for 64 frames. Each throughput comparison uses the median of three runs, with left/right order alternated. Snapshots are outside the timed interval. Create time includes graph construction, IR compilation and instance initialization. Create allocations and stepping allocations are the measured current-thread managed bytes. Process working set is an instantaneous resident byte count after stepping. Retained bytes are an IR payload estimate. The reference implementation supplies no retained payload estimate.
+
+### Throughput by workload
+
+| MainTest circuit and input | Frames per run | Reference SPS | Initial IR SPS | Retained IR SPS | Retained gate evaluations |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ALU-8 steady | 80,000 | 75,039 | 39,408 | 60,831 | 160,000 |
+| ALU-8 switching | 80,000 | 74,815 | 40,288 | 61,288 | 406,060 |
+| MEM-256 switching | 5,000 | 8,518 | 5,334 | 7,706 | 222,679 |
+| RAM-sync switching | 700 | 816 | 609 | 855 | 243,740 |
+| DISP-7 switching | 100,000 | 434,162 | 232,771 | 351,316 | 163,387 |
+| BuzzTest switching | 600,000 | 2,136,075 | 1,999,905 | 2,051,715 | 600,000 |
+
+Reference and initial IR are from the initial array experiment. Retained IR medians are from the control of the final fanout trial. The timings characterize this host and input trace. Every measured frame was a real frame, with zero logically advanced frames and zero managed stepping allocation in all timing samples. Initial IR gate evaluations were 31,680,000 for each ALU-8 sample, 15,160,000 for MEM-256, 18,623,500 for RAM-sync, 7,200,000 for DISP-7 and 600,000 for BuzzTest.
+
+### Isolated changes
+
+| Change | ALU-8 switching SPS before → after | MEM-256 SPS before → after | DISP-7 SPS before → after | Outcome |
+| --- | ---: | ---: | ---: | --- |
+| Managed slot arrays | 40,288 → 49,599 | 5,334 → 6,271 | 232,771 → 289,463 | Retained |
+| Linear schedule replay | 46,200 → 54,135 | 6,307 → 6,813 | 287,106 → 316,365 | Retained |
+| Two-level pure-gate activity | 54,081 → 61,942 | 6,769 → 7,564 | 316,764 → 346,752 | Retained |
+| Reuse source signal across fanout | 61,288 → 59,730 | 7,706 → 7,656 | 351,316 → 331,440 | Reverted |
+
+Each row is a separate paired experiment. Every candidate passed the development differential suite before timing. The final fanout trial retained parity on the repeated-self-arrival fixture and all existing checks. Its throughput did not improve, so the previous per-arrival signal load was restored. The fixture remains.
+
+### Compilation and memory
+
+Five cold construction samples per case before and after compiler topology pre-sizing. IR compile time is a subset of instance creation. Construction allocates the editable graph and temporary buffers in addition to retained tables.
+
+| Circuit | IR compile ms before → after | Instance create ms before → after | Create bytes before → after | Process working set after stepping before → after | Retained IR payload |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ALU-8 | 7.26 → 6.46 | 16.39 → 15.50 | 1,462,864 → 837,496 | 57.3 → 56.9 MB | 427,408 B |
+| MEM-256 | 14.35 → 8.39 | 24.57 → 18.49 | 8,209,384 → 5,343,960 | 65.7 → 62.7 MB | 2,713,913 B |
+| RAM-sync | 46.55 → 34.79 | 71.06 → 59.31 | 70,169,048 → 47,379,664 | 123.4 → 112.9 MB | 24,033,127 B |
+
+The initial reference run had an approximately 82.3 MB process working set on RAM-sync. Retained IR payload grew for replay and dirty tracking. The observed reduction in the post-warm-up process footprint accompanies lower construction allocation. These measurements do not measure L1, L2 or L3 misses.
+
+### Profile and counters
+
+EventPipe sampled thread stacks on ALU-8, MEM-256 and DISP-7 for both initial engines. The traversal method was the deepest named managed frame in 92%, 92% and 67% of managed IR stepping time respectively, compared with 82%, 88% and 62% for reference traversal. Those frames include JIT-inlined work. Named propagation, receive, aligned slot access and dispatch appeared in both larger and smaller profiles. The paired array and replay experiments isolated throughput costs within that combined traversal time.
+
+All timed MEM-256 and RAM-sync samples retained 255 and 2,040 PCG draws per frame respectively. Each of those frames made the same System.Random reseed call. The representative timed runs observed zero schedule swaps. Dynamic reorders remain exercised by the synthetic feedback tests.
+
+WPR enumerated data-cache access and miss events. Starting a short named PMU trace failed with `0x80070005` in both the sandbox and the escalated command. The host reported no running recording afterward. Hardware cache miss and instruction/cycle counter values remain unavailable. [Microsoft PMU collection method](https://learn.microsoft.com/en-us/windows-hardware/test/wpt/recording-pmu-events)
+
+### Native layout check
+
+MinGW64 GCC 16.1.0 compiled the C11 ABI probe with `-march=znver3 -mavx2 -mbmi -mbmi2 -mpopcnt`, warnings as errors, and the executable exited 0. It reported revision 2 and a 296-byte context. The managed development check agreed on the revision and layout. This probe checks representation. Native and Burst stepping are pending.
+
+### Retained build verification
+
+The retained Release solution built with zero warnings and errors. For each backend the development suite matched 14,008 synthetic and 650 MainTest snapshots against unchanged stock. Live edits, short memory copy failure, wide fanout, aligned storage and agreeing-driver batch checks also passed. Separate retained IR runs matched stock for 206 MEM-256, 26 RAM-sync and 306 CONTROL UNIT snapshots at seed 21.
+
+A separate EventPipe run exercised BuzzTest for 3,000,000 real frames per backend. Both evaluated 3,000,000 buzzer operations and performed 3,000,000 System.Random reseeds with no PCG draws. NotifyAllNotesRegistered accounted for 26.8% of identified managed IR stepping samples and 36.3% of identified reference stepping samples. Buzzer audio work remains active and is not a candidate for pure-logic gating.
+
+## Scalar native and ordered arrival phase
+
+### Bottleneck investigation
+
+The earlier 68.08× reduction in MEM-256 gate evaluations and roughly 1.44× cumulative managed throughput improvement describe different amounts of work. The dirty-gate experiment itself improved paired throughput from 6,769 to 7,564 SPS. The 50,000-frame retained trace still consumed 12,750,000 PCG draws, and 97.6% of named stepping time was attributed to ExecuteSchedule and its inlined work. A separate no-inline diagnostic build attributed 80.5% to Propagate, 17.1% to ExecuteSchedule and about 0.3% to named Evaluate. This second trace perturbs inlining. It does not establish separate uninstrumented cycle costs for PCG, dirty tracking or signal metadata. Windows WPR was present, the prior PMU attempt was denied, and the live session query listed no active PMU sources. xperf and the AMD profiler CLI were unavailable. No hardware cache statistics were recorded.
+
+### Scalar implementation and flat delivery
+
+Median SPS across three Release runs per variant with tiered compilation disabled, seed 21, selected input patterns held for 64 frames and 2,048 warm-up frames. The initial scalar and flat scalar stages were measured separately. Each tested step was real, skipped and logical-only counts were zero, and measured managed stepping allocation was zero.
+
+| MainTest workload | Timed frames | Retained managed | Initial scalar | Flat scalar |
+| --- | ---: | ---: | ---: | ---: |
+| ALU-8 | 40,000 | 63,178 | 102,088 | 147,814 |
+| MEM-256 | 6,000 | 7,804 | 13,245 | 19,598 |
+| RAM-sync | 450 | 817 | 1,483 | 2,118 |
+| DISP-7 | 60,000 | 350,595 | 646,983 | 859,270 |
+| BuzzTest | 300,000 | 2,044,528 | Managed fallback | Managed fallback |
+
+The flat scalar MEM-256 run executed 5,940 frames in 150 native transitions and 60 frames through the managed scheduler. It evaluated 266,464 builtin operations and consumed 6,000 System.Random reseeds and 1,530,000 PCG draws. The initial scalar implementation used the same 150 native calls. The isolated scalar-to-flat MEM-256 comparison was 13,181 to 19,598 SPS. The flat median was about 2.51× the retained managed median in the contemporaneous comparison.
+
+### ISA experiment and dense input
+
+A native Windows objdump confirmed SHLX, SHRX and ANDN in the BMI trial, and AVX2 integer instructions in the Zen 3 build. The standalone BMI trial showed little or mixed gain and is not delivered as a separate variant. No POPCNT-using execution path was established. A CPU-guarded Zen 3 build is available for evaluation. The portable scalar remains the default. The optional compiler-generated SIMD path retained stock parity. There is no unconditional target-specific execution on a portable build.
+
+| Workload | Portable scalar median SPS | BMI-only trial median SPS | Zen 3 median SPS |
+| --- | ---: | ---: | ---: |
+| MEM-256 switching, 6,500 frames | 20,608 | 20,207 | 20,883 |
+| MEM-256 dense, 6,500 frames | 17,681 | 17,774 | 18,488 |
+| ALU-8 switching, 50,000 frames | 149,261 | 150,724 | 155,226 |
+| ALU-8 dense, 50,000 frames | 113,249 | 115,614 | 118,484 |
+
+The MEM-256 dense trace changed external inputs every frame. It performed 4,992,920 gate evaluations and 6,435 native calls. The corresponding switching trace performed 288,344 gate evaluations and 163 native calls. Each drew 1,657,500 PCG values. The dense and switching throughput difference includes increased gate activity as well as increased calls. In the guarded retest, RAM-sync medians were 2,143 scalar and 2,123 guarded Zen 3 SPS. DISP-7 medians were 877,647 and 885,141 SPS. These differences were small relative to run-to-run variance.
+
+### Physical alias and persistence
+
+The physical-alias trial pooled only non-root input slots whose current state was disconnected and whose slots had no arrival writers. Two such inputs shared one value cell in a synthetic fixture with 205 frames of stock parity. The general development suite also passed. RAM-sync shared 28 cells and measured about 1,870 SPS against 2,118 SPS for flat scalar in the preceding matched workload experiment. Projection and shadow buffers increased retained payload from 27,738,335 to 28,702,839 bytes. MEM-256 and ALU-8 found zero eligible aliases. The alias variant was discarded.
+
+The opt-in native routing artifact passed cross-name reuse, corruption regeneration and wiring invalidation. Separate processes recorded a miss followed by hits. A first cold write and two warm loads took 58.42 / 44.35 / 44.13 ms to create MEM-256 instances and 114.05 / 87.58 / 91.01 ms for RAM-sync. The uncached flat medians were 35.65 ms and 68.61 ms respectively. This artifact enables persistence for further development. It does not improve startup on these measured circuits and remains explicitly off by default.
+
+### Build and parity
+
+Both final DLL configurations passed the revision 2 core ABI and versioned companion checks and completed the full development suite. Each backend matched stock across 14,008 synthetic and 650 MainTest snapshots per run. Native agreeing-driver coverage asserted 202 native frames and three calls in a 205-frame batch crossing three stock boundaries. Live edit, short memory copy, wide fanout and cache recovery diagnostics passed. A temporary benchmark variable collision produced CS0136 and was corrected before execution. The MSYS objdump wrapper failed under the restricted shell. Disassembly used MinGW64's native objdump successfully.
+
+A fixed-input transition probe held the seed and all stimulus constant and compared one outer batch against individual frame calls. ALU-8 over 50,000 frames used 501 versus 49,500 native calls at medians of 153,877 versus 150,909 SPS. MEM-256 over 6,500 frames used 66 versus 6,435 calls at medians of 20,399 versus 20,631 SPS. The count reduction was real, while transition time was a small part of these workloads. Both modes allocated zero managed stepping bytes and matched full final snapshots. Separate final scalar comparisons matched 26 RAM-sync and 306 CONTROL UNIT snapshots against stock.

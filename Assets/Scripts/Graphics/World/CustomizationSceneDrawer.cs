@@ -236,7 +236,7 @@ namespace DLS.Graphics
 							displayInteractState = enterScaleMode ? DisplayInteractState.Scaling : DisplayInteractState.Moving;
 							SelectedDisplay = display;
 							CustomizeChip.Displays.Remove(display); // remove from displays while moving (so can be drawn separately on top of everything else)
-							displayMoveMouseOffset = display.Desc.Position - InputHelper.MousePosWorld;
+							displayMoveMouseOffset = (Vector2)display.Desc.Position - InputHelper.MousePosWorld;
 							displayPosInitial = display.Desc.Position;
 							displayScaleInitial = display.Desc.Scale;
 							mouseDownPos = InputHelper.MousePosWorld;

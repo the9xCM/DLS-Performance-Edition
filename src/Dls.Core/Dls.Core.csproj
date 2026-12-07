@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>9.0</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Dls.Tests" />
+    <Compile Include="../../Assets/Scripts/Core/**/*.cs" LinkBase="Core" />
+    <Compile Include="../../Assets/Scripts/Description/**/*.cs"
+             Exclude="../../Assets/Scripts/Description/Serialization/Newtonsoft/**"
+             LinkBase="Description" />
+    <Reference Include="Newtonsoft.Json">
+      <HintPath>../../Assets/Scripts/Description/Serialization/Newtonsoft/Runtime/Portable/Newtonsoft.Json.dll</HintPath>
+    </Reference>
+    <None Include="../../build/native/dls_sim_native.dll"
+          Condition="Exists('../../build/native/dls_sim_native.dll')"
+          Link="dls_sim_native.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

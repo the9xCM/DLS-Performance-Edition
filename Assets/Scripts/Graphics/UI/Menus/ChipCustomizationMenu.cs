@@ -68,7 +68,7 @@ namespace DLS.Graphics
 
 			InputFieldState hexColInput = UI.InputField(ID_ColourHexInput, inputTheme, NextPos(), new Vector2(pw, DrawSettings.ButtonHeight), "#", Anchor.TopLeft, 1, hexStringInputValidator);
 
-			if (newCol != ChipSaveMenu.ActiveCustomizeDescription.Colour)
+			if (newCol != (Color)ChipSaveMenu.ActiveCustomizeDescription.Colour)
 			{
 				ChipSaveMenu.ActiveCustomizeDescription.Colour = newCol;
 				UpdateChipColHexStringFromColour(newCol);
