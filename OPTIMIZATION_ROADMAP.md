@@ -44,3 +44,7 @@ Next, profile the remaining ordered arrival cost and compact source/target metad
 The portable scalar kernel and contiguous arrival ranges now have independent throughput and parity results. A guarded Zen 3 variant uses compiler-selected AVX2 and BMI instructions. Dense traces currently submit one input frame per call. Compare batch-oriented dense input ingestion and independent lane candidates before making the tuned DLL a default. No POPCNT work is retained without a measured use.
 
 The first persistent artifact covers the native routing tables. Keep it optional while graph construction and binding still dominate cold opens. Next candidates include versioned compiler output and dependency analysis with validated binding, eviction and measurable cold/warm performance. Physical aliasing of immutable inputs had insufficient density. A future candidate must prove phase availability and improve full-process memory or measured throughput on a representative circuit. Profile exact host/native handbacks and native stateful builtins before adding Burst or broader SIMD.
+
+## Scalar builtin coverage milestone
+
+The portable scalar backend covers eligible RAM, ROM, PULSE and KEY instances with stock memory, input and exception behavior. Native and fallback frame counts accompany throughput. RAM and ROM use one-frame calls so prefetching seeds cannot change the stock state after an address fault. Unity integration, Burst, advanced AVX2, mixed execution and further cache optimization are deferred to the next development session.

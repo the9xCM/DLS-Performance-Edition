@@ -133,3 +133,26 @@ The opt-in native routing artifact passed cross-name reuse, corruption regenerat
 Both final DLL configurations passed the revision 2 core ABI and versioned companion checks and completed the full development suite. Each backend matched stock across 14,008 synthetic and 650 MainTest snapshots per run. Native agreeing-driver coverage asserted 202 native frames and three calls in a 205-frame batch crossing three stock boundaries. Live edit, short memory copy, wide fanout and cache recovery diagnostics passed. A temporary benchmark variable collision produced CS0136 and was corrected before execution. The MSYS objdump wrapper failed under the restricted shell. Disassembly used MinGW64's native objdump successfully.
 
 A fixed-input transition probe held the seed and all stimulus constant and compared one outer batch against individual frame calls. ALU-8 over 50,000 frames used 501 versus 49,500 native calls at medians of 153,877 versus 150,909 SPS. MEM-256 over 6,500 frames used 66 versus 6,435 calls at medians of 20,399 versus 20,631 SPS. The count reduction was real, while transition time was a small part of these workloads. Both modes allocated zero managed stepping bytes and matched full final snapshots. Separate final scalar comparisons matched 26 RAM-sync and 306 CONTROL UNIT snapshots against stock.
+
+## December 7 native builtin development checks
+
+The portable Windows x64 scalar DLL and standalone .NET Release solution compiled successfully with zero .NET warnings or errors. With native loading required, Reference, CompactIrManaged and NativeScalar each matched stock across 14,658 full-state snapshots (14,008 synthetic and 650 MainTest). Two focused checkpoints covered PULSE and KEY, then RAM and ROM. Each focused check matched 206 full-state snapshots with 202 native and three managed frames. RAM and ROM additionally matched the partial fault state and next completed frame after an invalid address in a ten-frame request.
+
+The isolated on-disk copies of SUBLEQ-16 Complete, TTA32-DC and TTA32-SC each matched 206 stock snapshots (205 frames at seed 21) using the existing headless verifier. For steady-input smoke timings, the existing benchmark warmed up 2,048 frames and timed 512 frames at seed 21 per backend. Each row is one paired sample. These traces measure simulator execution and are development diagnostics. They do not exercise an independently supplied CPU program or constitute independent qualification.
+
+| Workload | Managed SPS | Native scalar SPS | Evaluated frames | Native frames | Managed fallback frames | Actual gate evaluations (each backend) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| SUBLEQ-16 Complete | 5,166 | 9,945 | 512 | 507 | 5 | 153,088 |
+| TTA32-DC | 2,807 | 5,639 | 512 | 507 | 5 | 233,003 |
+| TTA32-SC | 4,843 | 7,455 | 512 | 507 | 5 | 175,147 |
+
+Each CPU timing ended with matching full snapshots and zero timed managed stepping allocations, logically advanced frames or skipped frames. The five fallback frames per CPU were managed reorder boundaries. Each completed native frame used one C call because the circuits contain addressed memory.
+
+MainTest control runs used the same warmup and seed, then timed 10,240 evaluated frames per backend with inputs changed every 64 frames. Each sample finished with matching full snapshots, zero timed managed stepping allocations and zero skipped or logically advanced frames. These are single paired measurements collected during the development session and include ordinary machine load variation.
+
+| Workload | Managed SPS | Native scalar SPS | Native frames | Managed fallback frames | Actual gate evaluations (each backend) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| RAM-sync | 284 | 1,248 | 10,138 | 102 | 3,657,160 |
+| ALU-8 | 40,912 | 114,316 | 10,138 | 102 | 51,970 |
+
+Both MainTest control runs used 256 native calls per timed sample. The CPU-copy timings exercise the addressed-memory one-frame call path separately.

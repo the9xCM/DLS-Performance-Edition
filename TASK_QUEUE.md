@@ -34,7 +34,13 @@ The pinned upstream simulator remains the oracle. Preserve independent qualifica
 ## Native and persistence follow-up
 
 1. Native scalar proof, host-batched RNG and ordered delivery plans are in place. Preserve the portable library as the baseline and the managed evaluator as fallback. Check platform capability, native frame counts and full snapshots for each new kernel or ISA.
-2. Profile a safe mixed batch interface for dense per-frame input patterns. Evaluate native Pulse and memory builtins with explicit bounds and exact stock error and edit behavior. Add native audio or keyboard only with equivalent host observability.
+2. Profile a safe batch interface for dense per-frame input patterns when mixed execution work resumes. When extending native audio or display coverage, preserve host observability.
 3. Keep target-specific instructions tied to measurements. Benchmark full-width SIMD strategies only on independent work with enough occupancy. Investigate cache counters in a WPR-capable environment with PMU privileges. The current environment provides only sampled stacks, counts and process-memory evidence.
 4. Extend persistent immutable artifact coverage only when warm reuse pays for hashing and validation. Add cache budget and eviction, version compatibility and clean invalidation before enabling persistence by default.
 5. Revisit physical aliasing with a stronger feasible equivalence class. The disconnected-input experiment was correct but did not pay for projection and shadow storage. Keep independent pin metadata and preserve boundary reads.
+
+## December 7 handoff
+
+1. Completed portable scalar RAM, ROM, PULSE and KEY support, with component-level full-state comparisons and RAM/ROM fault recovery. Keep the managed interpreter and existing scheduler boundaries available. Any follow-up must track native and fallback frame counts.
+2. Preserve the stock oracle, original CPU projects and independent qualification restrictions. The development diagnostics and timings in TEST_RESULTS.md use isolated copies and synthetic and repository fixtures.
+3. Resume the deferred Unity, Burst, advanced AVX2, mixed execution and cache work in a later session. Profile RAM/ROM call overhead before considering any changes to the per-frame RNG boundary.
