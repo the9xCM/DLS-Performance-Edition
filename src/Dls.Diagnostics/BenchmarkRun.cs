@@ -15,6 +15,7 @@ public sealed record BenchmarkResult(
 	long IrCacheHits, long IrCacheMisses, SimulationSnapshot FinalState)
 {
 	public double EvaluatedStepsPerSecond => RealSteps * 1000.0 / ElapsedMs;
+	public long FallbackSteps => Backend == SimulationBackendKind.NativeScalar ? RealSteps - NativeSteps : 0;
 }
 
 public static class BenchmarkRun

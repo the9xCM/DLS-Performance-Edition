@@ -1,4 +1,5 @@
 #include "dls_ir_abi.h"
+#include <string.h>
 
 #define EXPORT __declspec(dllexport)
 #define DISCONNECTED UINT32_C(0xffff0000)
@@ -6,7 +7,8 @@
 
 enum { INPUTS, BUILTIN, OUTPUTS };
 enum { NOP = 0, NAND = 1, CLOCK = 3, TRI_STATE = 4, KEY = 5, PULSE = 6, SPLIT4 = 7, SPLIT8_4 = 8,
-       SPLIT8 = 9, MERGE4 = 10, MERGE8 = 11, MERGE4_8 = 12, BUS_COPY = 14 };
+       SPLIT8 = 9, MERGE4 = 10, MERGE8 = 11, MERGE4_8 = 12, BUS_COPY = 14,
+       RAM8 = 15, ROM256X16 = 16 };
 
 typedef struct { int32_t kind, chip, start, count; } scalar_operation;
 typedef struct { int32_t id, parent_id, owner, ready_after; } scalar_pin;
@@ -54,7 +56,7 @@ EXPORT uint32_t dls_scalar_contract(void)
         !__builtin_cpu_supports("popcnt"))
         return 0;
 #endif
-    return ((uint32_t)DLS_IR_ABI_REVISION << 24) | (3u << 16) | (uint32_t)sizeof(scalar_context);
+    return ((uint32_t)DLS_IR_ABI_REVISION << 24) | (4u << 16) | (uint32_t)sizeof(scalar_context);
 }
 
 static inline int random_bool(ir_context *ir)
@@ -119,7 +121,8 @@ static inline void propagate(scalar_context *ctx, int32_t start, int32_t count)
     }
 }
 
-static inline void evaluate(scalar_context *ctx, int32_t chip)
+/* A fault leaves the pin, RNG and memory state at the point where stock throws. */
+static inline int evaluate(scalar_context *ctx, int32_t chip)
 {
     ir_context *ir = &ctx->ir;
     gate_hot gate = ir->gates[ctx->gate_by_chip[chip]];
@@ -153,6 +156,29 @@ static inline void evaluate(scalar_context *ctx, int32_t chip)
             output[gate.out0] = 1;
         } else output[gate.out0] = value >> 16 ? DISCONNECTED : 0;
         words[2] = high;
+        break;
+    }
+    case RAM8: {
+        uint32_t *words = ir->memory_arena + ctx->memory[chip].start;
+        uint16_t address = (uint16_t)input[gate.in0];
+        uint32_t high = input[gate.in0 + 4] & 1u;
+        int rising = high && words[256] == 0;
+        words[256] = high;
+        if (rising && (input[gate.in0 + 3] & 1u))
+            memset(words, 0, 256 * sizeof(*words));
+        if (address >= 257) return 0;
+        if (rising && !(input[gate.in0 + 3] & 1u) && (input[gate.in0 + 2] & 1u))
+            words[address] = (uint16_t)input[gate.in0 + 1];
+        output[gate.out0] = (uint16_t)words[address];
+        break;
+    }
+    case ROM256X16: {
+        scalar_memory layout = ctx->memory[chip];
+        uint16_t address = (uint16_t)input[gate.in0];
+        if (address >= layout.length) return 0;
+        uint32_t value = ir->memory_arena[layout.start + address];
+        output[gate.out0] = (value >> 8) & 255u;
+        output[gate.out0 + 1] = value & 255u;
         break;
     }
     case TRI_STATE:
@@ -191,6 +217,7 @@ static inline void evaluate(scalar_context *ctx, int32_t chip)
         break;
     }
     }
+    return 1;
 }
 
 /* Buffers and all indexes are owned and validated by the IR host. */
@@ -210,12 +237,12 @@ EXPORT int32_t dls_scalar_step(scalar_context *ctx)
             ir->slots[ir->root_input_slots[input]] = ir->root_input_shadow[input];
         for (int32_t i = 0; i < ctx->schedule_count; i++) {
             scalar_operation op = ctx->schedule[i];
-            if (op.kind == BUILTIN && take(ctx, op.chip)) evaluate(ctx, op.chip);
+            if (op.kind == BUILTIN && take(ctx, op.chip) && !evaluate(ctx, op.chip)) return -1;
             propagate(ctx, op.start, op.count);
             if (op.kind != INPUTS) ctx->ready[op.chip] = 0;
         }
+        ir->steps_done++;
+        ir->real_steps++;
     }
-    ir->steps_done = ir->max_steps;
-    ir->real_steps = ir->max_steps;
     return ir->steps_done;
 }

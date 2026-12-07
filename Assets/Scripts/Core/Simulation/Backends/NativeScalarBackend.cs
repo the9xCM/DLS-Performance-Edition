@@ -23,13 +23,14 @@ namespace DLS.Core.Simulation.Backends
 	internal sealed partial class CompactIrManagedInstance
 	{
 		const int NativeBatchLimit = 99;
-		const int NativeScalarAbiRevision = 3;
+		const int NativeScalarAbiRevision = 4;
 		NativePin[] nativePins;
 		int[] nativeGateByChip;
 		int[] nativeRouteSources;
 		ScheduledOperation[] nativeSchedule;
 		uint[] nativeSeeds;
 		NativeMemory[] nativeMemory;
+		bool hasAddressedMemory;
 		long nativeSteps;
 		long nativeBatches;
 		readonly string cacheDirectory;
@@ -117,13 +118,15 @@ namespace DLS.Core.Simulation.Backends
 			nativeRouteSources = null;
 			nativeSchedule = null;
 			nativeMemory = null;
+			hasAddressedMemory = false;
 			bool hasMemory = false;
 			foreach (IrChip chip in ir.Chips)
 			{
 				if (chip.Gate < 0) continue;
 				IrOpKind op = (IrOpKind)ir.Gates[chip.Gate].Op;
 				if (!SupportsNative(chip, op)) return;
-				hasMemory |= op is IrOpKind.Key or IrOpKind.Pulse;
+				hasMemory |= op is IrOpKind.Key or IrOpKind.Pulse or IrOpKind.Ram8 or IrOpKind.Rom256x16;
+				hasAddressedMemory |= op is IrOpKind.Ram8 or IrOpKind.Rom256x16;
 			}
 			if (hasMemory)
 				nativeMemory = Array.ConvertAll(ir.Chips, chip => new NativeMemory { Start = chip.MemoryStart, Length = chip.MemoryLength });
@@ -180,12 +183,16 @@ namespace DLS.Core.Simulation.Backends
 		{
 			if (op == IrOpKind.Key && chip.MemoryLength < 1) return false;
 			if (op == IrOpKind.Pulse && chip.MemoryLength < 3) return false;
+			if (op == IrOpKind.Ram8 && chip.MemoryLength != 257) return false;
+			if (op == IrOpKind.Rom256x16 && chip.MemoryLength == 0) return false;
 			(int inputs, int outputs) shape = op switch
 			{
 				IrOpKind.Nop => (0, 0),
 				IrOpKind.Clock => (0, 1),
 				IrOpKind.Key => (0, 1),
 				IrOpKind.Pulse => (1, 1),
+				IrOpKind.Ram8 => (5, 1),
+				IrOpKind.Rom256x16 => (1, 2),
 				IrOpKind.Nand or IrOpKind.TriStateBuffer or IrOpKind.Merge4To8 => (2, 1),
 				IrOpKind.BusCopy => (1, 1),
 				IrOpKind.Split4To1 => (1, 4),
@@ -216,7 +223,9 @@ namespace DLS.Core.Simulation.Backends
 					continue;
 				}
 
-				int batch = Math.Min(count, Math.Min(100 - frame % 100, int.MaxValue - frame));
+				// An address fault can stop the current frame. Draw only its seed so
+				// an exception leaves the stock RNG at the same point.
+				int batch = hasAddressedMemory ? 1 : Math.Min(count, Math.Min(100 - frame % 100, int.MaxValue - frame));
 				RunNative(batch);
 				count -= batch;
 			}
@@ -252,18 +261,20 @@ namespace DLS.Core.Simulation.Backends
 					Arrivals = received, Pure = pure, FrameSeeds = seeds, RouteSources = sources, ChipCount = ir.Chips.Length,
 					EdgeCount = ir.ArrivalTargets.Length, Memory = chipMemory, KeyboardMask = keyboardMask
 				};
-				if (dls_scalar_step(&batch) != steps)
+				int result = dls_scalar_step(&batch);
+				if (result != steps && result != -1)
 					throw new InvalidOperationException("Native scalar batch rejected its frame bounds.");
 
+				State.TotalSteps += batch.Ir.SimulationFrame - State.SimulationFrame;
 				State.SimulationFrame = batch.Ir.SimulationFrame;
 				State.CanDynamicReorderThisFrame = false;
 				State.Pcg.Reseed(batch.Ir.PcgState);
 				State.Pcg.RandomBoolCalls = batch.Ir.PcgBoolCalls;
-				State.TotalSteps += steps;
 				State.GateEvaluations += batch.Ir.GateEvaluations;
+				nativeBatches++;
+				nativeSteps += batch.Ir.RealSteps;
+				if (result == -1) throw new IndexOutOfRangeException();
 			}
-			nativeSteps += steps;
-			nativeBatches++;
 		}
 	}
 }

@@ -27,11 +27,12 @@ var backends = new List<ISimulationBackend> { new ReferenceSimulationBackend(), 
 var scalar = new NativeScalarBackend();
 if (scalar.IsAvailable) backends.Add(scalar);
 else if (args.Contains("--require-native")) throw new Exception("[DEV DIAGNOSTIC] Native scalar ABI/library unavailable.");
-string component = args.FirstOrDefault(arg => arg.StartsWith("--native-component=", StringComparison.Ordinal));
+const string componentPrefix = "--native-component=";
+string component = args.FirstOrDefault(arg => arg.StartsWith(componentPrefix, StringComparison.Ordinal));
 if (component != null)
 {
 	if (!scalar.IsAvailable) throw new Exception("[DEV DIAGNOSTIC] Native scalar ABI/library unavailable.");
-	CheckNativeComponent(scalar, library, WrapBuiltin(builtins.Single(chip => chip.ChipType.ToString() == component.Substring(19))));
+	CheckNativeComponent(scalar, library, WrapBuiltin(builtins.Single(chip => chip.ChipType.ToString() == component.Substring(componentPrefix.Length))));
 	return;
 }
 var lowercaseKey = WrapBuiltin(builtins.Single(c => c.ChipType == ChipType.Key));
@@ -117,7 +118,7 @@ foreach (ISimulationBackend backend in backends)
 if (scalar.IsAvailable)
 {
 	CheckPersistentCache(scalar, library);
-	foreach (ChipType type in new[] { ChipType.Pulse, ChipType.Key })
+	foreach (ChipType type in new[] { ChipType.Pulse, ChipType.Key, ChipType.dev_Ram_8Bit, ChipType.Rom_256x16 })
 		CheckNativeComponent(scalar, library, WrapBuiltin(builtins.Single(chip => chip.ChipType == type)));
 }
 
@@ -126,6 +127,8 @@ static void CheckNativeComponent(ISimulationBackend scalar, CoreChipLibrary libr
 	const int seed = 31;
 	const int period = 11;
 	ChipType type = library.GetChipDescription(root.SubChips[0].Name).ChipType;
+	if (type == ChipType.Rom_256x16)
+		root.SubChips[0].InternalData = Enumerable.Range(0, 256).Select(address => (uint)(0x10000 | (address << 8) | (255 - address))).ToArray();
 	using var stock = new StockOracle(root, library, seed, period);
 	using var candidate = scalar.CreateInstance(root, library, new SimulationOptions { Seed = seed, StepsPerClockTransition = period });
 	DifferentialRun.AssertMatch(root.Name, stock.CaptureSnapshot(), candidate.CaptureSnapshot());
@@ -148,6 +151,15 @@ static void CheckNativeComponent(ISimulationBackend scalar, CoreChipLibrary libr
 			uint value = type == ChipType.Pulse
 				? (frame % 5) switch { 0 => 1u, 1 => 0xffff0001u, 2 => PinState.AllDisconnectedState, _ => 0u }
 				: (uint)((frame + pin) & ((1 << (int)root.InputPins[pin].BitCount) - 1));
+			if (type == ChipType.dev_Ram_8Bit)
+				value = pin switch
+				{
+					0 => frame % 8 < 2 ? 256u : 7u,
+					1 => 0x0012a5c3u,
+					2 => frame % 8 != 3 ? 1u : 0u,
+					3 => frame % 8 == 5 ? 1u : 0u,
+					_ => (uint)(frame % 2)
+				};
 			stock.SetInput(pin, value);
 			candidate.SetRootInput(pin, value);
 		}
@@ -162,6 +174,31 @@ static void CheckNativeComponent(ISimulationBackend scalar, CoreChipLibrary libr
 	if (metrics.NativeSteps != 202 || metrics.RealSteps - metrics.NativeSteps != 3)
 		throw new Exception($"[DEV DIAGNOSTIC] {type} did not execute natively between reorder boundaries.");
 	Console.WriteLine($"[DEV DIAGNOSTIC] {type} matches stock for 206 snapshots, 202 native frames, 3 fallback frames.");
+	if (type is ChipType.dev_Ram_8Bit or ChipType.Rom_256x16)
+	{
+		uint badAddress = type == ChipType.dev_Ram_8Bit ? 257u : 256u;
+		SetBoth(0, badAddress);
+		if (type == ChipType.dev_Ram_8Bit)
+		{
+			SetBoth(3, 1);
+			SetBoth(4, 1);
+		}
+		if (Observe(stock.Step) is not IndexOutOfRangeException ||
+			Observe(() => candidate.StepBatch(10)) is not IndexOutOfRangeException)
+			throw new Exception($"[DEV DIAGNOSTIC] {type} should fault on the raw out-of-range address.");
+		DifferentialRun.AssertMatch($"{type} partial fault frame", stock.CaptureSnapshot(), candidate.CaptureSnapshot());
+		SetBoth(0, 0);
+		stock.Step();
+		candidate.Step();
+		DifferentialRun.AssertMatch($"{type} resumes after bounds failure", stock.CaptureSnapshot(), candidate.CaptureSnapshot());
+		Console.WriteLine($"[DEV DIAGNOSTIC] {type} matched stock fault state and recovery without consuming future frame seeds.");
+	}
+
+	void SetBoth(int pin, uint value)
+	{
+		stock.SetInput(pin, value);
+		candidate.SetRootInput(pin, value);
+	}
 }
 
 static void CheckPersistentCache(ISimulationBackend scalar, CoreChipLibrary library)
