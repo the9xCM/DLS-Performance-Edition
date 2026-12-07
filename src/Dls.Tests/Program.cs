@@ -27,6 +27,13 @@ var backends = new List<ISimulationBackend> { new ReferenceSimulationBackend(), 
 var scalar = new NativeScalarBackend();
 if (scalar.IsAvailable) backends.Add(scalar);
 else if (args.Contains("--require-native")) throw new Exception("[DEV DIAGNOSTIC] Native scalar ABI/library unavailable.");
+string component = args.FirstOrDefault(arg => arg.StartsWith("--native-component=", StringComparison.Ordinal));
+if (component != null)
+{
+	if (!scalar.IsAvailable) throw new Exception("[DEV DIAGNOSTIC] Native scalar ABI/library unavailable.");
+	CheckNativeComponent(scalar, library, WrapBuiltin(builtins.Single(chip => chip.ChipType.ToString() == component.Substring(19))));
+	return;
+}
 var lowercaseKey = WrapBuiltin(builtins.Single(c => c.ChipType == ChipType.Key));
 lowercaseKey.Name = "Lowercase key data";
 lowercaseKey.SubChips[0].InternalData = new uint[] { 'k' };
@@ -107,7 +114,55 @@ foreach (ISimulationBackend backend in backends)
 	Console.WriteLine($"[DEV DIAGNOSTIC] {backend.Kind} live edits and {steps}-frame agreeing-driver batch verified.");
 }
 
-if (scalar.IsAvailable) CheckPersistentCache(scalar, library);
+if (scalar.IsAvailable)
+{
+	CheckPersistentCache(scalar, library);
+	foreach (ChipType type in new[] { ChipType.Pulse, ChipType.Key })
+		CheckNativeComponent(scalar, library, WrapBuiltin(builtins.Single(chip => chip.ChipType == type)));
+}
+
+static void CheckNativeComponent(ISimulationBackend scalar, CoreChipLibrary library, ChipDescription root)
+{
+	const int seed = 31;
+	const int period = 11;
+	ChipType type = library.GetChipDescription(root.SubChips[0].Name).ChipType;
+	using var stock = new StockOracle(root, library, seed, period);
+	using var candidate = scalar.CreateInstance(root, library, new SimulationOptions { Seed = seed, StepsPerClockTransition = period });
+	DifferentialRun.AssertMatch(root.Name, stock.CaptureSnapshot(), candidate.CaptureSnapshot());
+	for (int frame = 0; frame < 205; frame++)
+	{
+		if (type == ChipType.Key)
+		{
+			uint[] saved = { (frame % 3) switch { 0 => 'A', 1 => '9', _ => 'a' } };
+			stock.UpdateMemory(1, saved);
+			candidate.TryUpdateSubChipInternalState(1, saved);
+		}
+		else if (type == ChipType.Pulse && frame == 5)
+		{
+			uint[] saved = { 2, 0, 0 };
+			stock.UpdateMemory(1, saved);
+			candidate.TryUpdateSubChipInternalState(1, saved);
+		}
+		for (int pin = 0; pin < root.InputPins.Length; pin++)
+		{
+			uint value = type == ChipType.Pulse
+				? (frame % 5) switch { 0 => 1u, 1 => 0xffff0001u, 2 => PinState.AllDisconnectedState, _ => 0u }
+				: (uint)((frame + pin) & ((1 << (int)root.InputPins[pin].BitCount) - 1));
+			stock.SetInput(pin, value);
+			candidate.SetRootInput(pin, value);
+		}
+		ulong keys = frame % 4 < 2 ? 1UL | (1UL << 35) : 0;
+		stock.SetKeyboard(keys);
+		candidate.Keyboard.SetKeyMask(keys);
+		stock.Step();
+		candidate.Step();
+		DifferentialRun.AssertMatch(root.Name, stock.CaptureSnapshot(), candidate.CaptureSnapshot());
+	}
+	SimulationMetrics metrics = candidate.GetMetrics();
+	if (metrics.NativeSteps != 202 || metrics.RealSteps - metrics.NativeSteps != 3)
+		throw new Exception($"[DEV DIAGNOSTIC] {type} did not execute natively between reorder boundaries.");
+	Console.WriteLine($"[DEV DIAGNOSTIC] {type} matches stock for 206 snapshots, 202 native frames, 3 fallback frames.");
+}
 
 static void CheckPersistentCache(ISimulationBackend scalar, CoreChipLibrary library)
 {

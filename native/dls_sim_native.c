@@ -5,12 +5,13 @@
 #define SINGLE_BIT UINT32_C(0x00010001)
 
 enum { INPUTS, BUILTIN, OUTPUTS };
-enum { NOP = 0, NAND = 1, CLOCK = 3, TRI_STATE = 4, SPLIT4 = 7, SPLIT8_4 = 8,
+enum { NOP = 0, NAND = 1, CLOCK = 3, TRI_STATE = 4, KEY = 5, PULSE = 6, SPLIT4 = 7, SPLIT8_4 = 8,
        SPLIT8 = 9, MERGE4 = 10, MERGE8 = 11, MERGE4_8 = 12, BUS_COPY = 14 };
 
 typedef struct { int32_t kind, chip, start, count; } scalar_operation;
 typedef struct { int32_t id, parent_id, owner, ready_after; } scalar_pin;
 typedef struct { int32_t frame, count, source, owner; } scalar_arrival;
+typedef struct { int32_t start, length; } scalar_memory;
 
 typedef struct {
     ir_context ir;
@@ -26,15 +27,20 @@ typedef struct {
     int32_t chip_count;
     int32_t edge_count;
     int32_t reserved;
+    const scalar_memory *memory;
+    const int64_t *keyboard_mask;
 } scalar_context;
 
 SIZE(scalar_operation, 16);
 SIZE(scalar_pin, 16);
 SIZE(scalar_arrival, 16);
-SIZE(scalar_context, 376);
+SIZE(scalar_memory, 8);
+SIZE(scalar_context, 392);
 OFFSET(scalar_context, schedule, 296);
 OFFSET(scalar_context, frame_seeds, 344);
 OFFSET(scalar_context, schedule_count, 360);
+OFFSET(scalar_context, memory, 376);
+OFFSET(scalar_context, keyboard_mask, 384);
 
 #ifdef DLS_ZEN3_BUILD
 __attribute__((target("arch=x86-64")))
@@ -48,7 +54,7 @@ EXPORT uint32_t dls_scalar_contract(void)
         !__builtin_cpu_supports("popcnt"))
         return 0;
 #endif
-    return ((uint32_t)DLS_IR_ABI_REVISION << 24) | (2u << 16) | (uint32_t)sizeof(scalar_context);
+    return ((uint32_t)DLS_IR_ABI_REVISION << 24) | (3u << 16) | (uint32_t)sizeof(scalar_context);
 }
 
 static inline int random_bool(ir_context *ir)
@@ -129,6 +135,26 @@ static inline void evaluate(scalar_context *ctx, int32_t chip)
         output[gate.out0] = ir->forced_clock_state >= 0 ? ir->forced_clock_state == 1 :
             ir->steps_per_clock_transition != 0 && ((ir->simulation_frame / ir->steps_per_clock_transition) & 1) == 0;
         break;
+    case KEY: {
+        uint16_t key = (uint16_t)ir->memory_arena[ctx->memory[chip].start];
+        int bit = key >= 'A' && key <= 'Z' ? key - 'A' :
+            key >= '0' && key <= '9' ? key - '0' + 26 : -1;
+        output[gate.out0] = bit >= 0 &&
+            (((uint64_t)__atomic_load_n(ctx->keyboard_mask, __ATOMIC_SEQ_CST) >> bit) & 1u);
+        break;
+    }
+    case PULSE: {
+        uint32_t *words = ir->memory_arena + ctx->memory[chip].start;
+        uint32_t value = input[gate.in0];
+        uint32_t high = value & 1u;
+        if (words[1] == 0 && high && words[2] == 0) words[1] = words[0];
+        if (words[1] > 0) {
+            words[1]--;
+            output[gate.out0] = 1;
+        } else output[gate.out0] = value >> 16 ? DISCONNECTED : 0;
+        words[2] = high;
+        break;
+    }
     case TRI_STATE:
         output[gate.out0] = (input[gate.in0 + 1] & 1u) ? input[gate.in0] : DISCONNECTED;
         break;

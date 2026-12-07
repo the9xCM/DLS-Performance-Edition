@@ -139,6 +139,7 @@ namespace DLS.Core.Platform
 	public sealed class AtomicKeyboardState : IKeyboardStateProvider
 	{
 		long _mask;
+		internal ref long NativeMask => ref _mask;
 
 		public ulong GetKeyMask() => unchecked((ulong)Interlocked.Read(ref _mask));
 

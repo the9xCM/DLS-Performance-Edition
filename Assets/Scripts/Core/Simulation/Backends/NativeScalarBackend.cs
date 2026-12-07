@@ -23,11 +23,13 @@ namespace DLS.Core.Simulation.Backends
 	internal sealed partial class CompactIrManagedInstance
 	{
 		const int NativeBatchLimit = 99;
+		const int NativeScalarAbiRevision = 3;
 		NativePin[] nativePins;
 		int[] nativeGateByChip;
 		int[] nativeRouteSources;
 		ScheduledOperation[] nativeSchedule;
 		uint[] nativeSeeds;
+		NativeMemory[] nativeMemory;
 		long nativeSteps;
 		long nativeBatches;
 		readonly string cacheDirectory;
@@ -38,7 +40,15 @@ namespace DLS.Core.Simulation.Backends
 
 		long NativePayload => nativePins == null ? 0 :
 			(nativePins.LongLength + nativeSchedule.LongLength) * 16
-			+ (nativeGateByChip.LongLength + nativeSeeds.LongLength + nativeRouteSources.LongLength) * sizeof(int);
+			+ (nativeGateByChip.LongLength + nativeSeeds.LongLength + nativeRouteSources.LongLength) * sizeof(int)
+			+ (nativeMemory?.LongLength ?? 0) * 2 * sizeof(int);
+
+		[StructLayout(LayoutKind.Sequential)]
+		struct NativeMemory
+		{
+			internal int Start;
+			internal int Length;
+		}
 
 		[StructLayout(LayoutKind.Sequential)]
 		struct NativePin
@@ -65,6 +75,8 @@ namespace DLS.Core.Simulation.Backends
 			internal int ChipCount;
 			internal int EdgeCount;
 			internal int Reserved;
+			internal NativeMemory* Memory;
+			internal long* KeyboardMask;
 		}
 
 		[DllImport("dls_sim_native", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -81,12 +93,15 @@ namespace DLS.Core.Simulation.Backends
 			{
 				IrNativeAbi.ValidateManagedX64Layout();
 				if (Marshal.SizeOf<ScheduledOperation>() != 16 || Marshal.SizeOf<NativePin>() != 16
-					|| Marshal.SizeOf<IrPinArrival>() != 16 || Marshal.SizeOf<NativeBatch>() != 376
+					|| Marshal.SizeOf<IrPinArrival>() != 16 || Marshal.SizeOf<NativeMemory>() != 8
+					|| Marshal.SizeOf<NativeBatch>() != 392
 					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.Schedule)).ToInt64() != 296
 					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.FrameSeeds)).ToInt64() != 344
-					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.ScheduleCount)).ToInt64() != 360)
+					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.ScheduleCount)).ToInt64() != 360
+					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.Memory)).ToInt64() != 376
+					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.KeyboardMask)).ToInt64() != 384)
 					return false;
-				uint expected = ((uint)IrNativeAbi.Revision << 24) | (2u << 16) | 376u;
+				uint expected = ((uint)IrNativeAbi.Revision << 24) | ((uint)NativeScalarAbiRevision << 16) | 392u;
 				return dls_scalar_contract() == expected;
 			}
 			catch (DllNotFoundException) { return false; }
@@ -101,8 +116,17 @@ namespace DLS.Core.Simulation.Backends
 			nativeSeeds = null;
 			nativeRouteSources = null;
 			nativeSchedule = null;
+			nativeMemory = null;
+			bool hasMemory = false;
 			foreach (IrChip chip in ir.Chips)
-				if (chip.Gate >= 0 && !SupportsNative(chip, (IrOpKind)ir.Gates[chip.Gate].Op)) return;
+			{
+				if (chip.Gate < 0) continue;
+				IrOpKind op = (IrOpKind)ir.Gates[chip.Gate].Op;
+				if (!SupportsNative(chip, op)) return;
+				hasMemory |= op is IrOpKind.Key or IrOpKind.Pulse;
+			}
+			if (hasMemory)
+				nativeMemory = Array.ConvertAll(ir.Chips, chip => new NativeMemory { Start = chip.MemoryStart, Length = chip.MemoryLength });
 
 			nativeSeeds = new uint[NativeBatchLimit];
 			nativeSchedule = new ScheduledOperation[schedule.Length];
@@ -154,10 +178,14 @@ namespace DLS.Core.Simulation.Backends
 
 		static bool SupportsNative(IrChip chip, IrOpKind op)
 		{
+			if (op == IrOpKind.Key && chip.MemoryLength < 1) return false;
+			if (op == IrOpKind.Pulse && chip.MemoryLength < 3) return false;
 			(int inputs, int outputs) shape = op switch
 			{
 				IrOpKind.Nop => (0, 0),
 				IrOpKind.Clock => (0, 1),
+				IrOpKind.Key => (0, 1),
+				IrOpKind.Pulse => (1, 1),
 				IrOpKind.Nand or IrOpKind.TriStateBuffer or IrOpKind.Merge4To8 => (2, 1),
 				IrOpKind.BusCopy => (1, 1),
 				IrOpKind.Split4To1 => (1, 4),
@@ -197,7 +225,9 @@ namespace DLS.Core.Simulation.Backends
 		unsafe void RunNative(int steps)
 		{
 			for (int i = 0; i < steps; i++) nativeSeeds[i] = (uint)State.Rng.Next();
-			fixed (uint* signals = slots, pending = topology.PendingRootInputs, seeds = nativeSeeds)
+			fixed (uint* signals = slots, pending = topology.PendingRootInputs, seeds = nativeSeeds, arena = memory)
+			fixed (NativeMemory* chipMemory = nativeMemory)
+			fixed (long* keyboardMask = &Keyboard.NativeMask)
 			fixed (int* root = ir.RootInputSlots, targets = ir.ArrivalTargets, gateIds = nativeGateByChip, readiness = ready)
 			fixed (int* sources = nativeRouteSources)
 			fixed (IrGateHot* gates = ir.Gates)
@@ -211,7 +241,7 @@ namespace DLS.Core.Simulation.Backends
 				{
 					Ir = new IrNativeContext
 					{
-						Slots = signals, Gates = gates, AuxSlots = targets, StrictPrngParity = 1,
+						Slots = signals, Gates = gates, AuxSlots = targets, StrictPrngParity = 1, MemoryArena = arena,
 						L0Dirty = dirty, L1Summary = summary, L0Words = gateActivity.DirtyWords.Length,
 						L1Words = gateActivity.SummaryWords.Length, RootInputSlots = root, RootInputShadow = pending,
 						GateCount = ir.Gates.Length, SlotCount = slots.Length, RootInputCount = ir.RootInputSlots.Length,
@@ -220,7 +250,7 @@ namespace DLS.Core.Simulation.Backends
 					},
 					Schedule = ops, ScheduleCount = scheduleLength, Pins = pins, GateByChip = gateIds, Ready = readiness,
 					Arrivals = received, Pure = pure, FrameSeeds = seeds, RouteSources = sources, ChipCount = ir.Chips.Length,
-					EdgeCount = ir.ArrivalTargets.Length
+					EdgeCount = ir.ArrivalTargets.Length, Memory = chipMemory, KeyboardMask = keyboardMask
 				};
 				if (dls_scalar_step(&batch) != steps)
 					throw new InvalidOperationException("Native scalar batch rejected its frame bounds.");
