@@ -44,3 +44,8 @@ The pinned upstream simulator remains the oracle. Preserve independent qualifica
 1. Completed portable scalar RAM, ROM, PULSE and KEY support, with component-level full-state comparisons and RAM/ROM fault recovery. Keep the managed interpreter and existing scheduler boundaries available. Any follow-up must track native and fallback frame counts.
 2. Preserve the stock oracle, original CPU projects and independent qualification restrictions. The development diagnostics and timings in TEST_RESULTS.md use isolated copies and synthetic and repository fixtures.
 3. Resume the deferred Unity, Burst, advanced AVX2, mixed execution and cache work in a later session. Profile RAM/ROM call overhead before considering any changes to the per-frame RNG boundary.
+
+## Addressed-memory batch follow-up
+
+1. Closed this trial after the longer SUBLEQ-16 timing confirmed the regression. The batch implementation was reverted. Keep the restored scalar runtime, the stock fault-frame PCG accounting and the multi-frame ROM diagnostic.
+2. A future design must preserve the authoritative RNG cursor at a partial fault and improve throughput across the three CPU copies. Use TEST_RESULTS.md for the paired baseline and call counts.

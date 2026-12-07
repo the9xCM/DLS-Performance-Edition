@@ -75,3 +75,12 @@ Physical slot coalescing requires a storage-ownership proof. The lab variant poo
 The scalar companion carries per-chip memory offsets and lengths, the pinned live arena and the pinned keyboard mask. The base IR context stays at revision 2. The companion is at revision 4. Native PULSE updates all three live words and preserves the disconnected output rule. KEY reads the saved UTF-16 code and atomically samples the mask at each evaluation. Edits are visible through the same memory used by the managed path.
 
 RAM uses the stock 256 data words and the latch at index 256. It retains raw low-16-bit address and data behavior, including address 256, reset precedence and the latch side effects on an address fault. ROM uses the actual saved length and emits the high byte first. A native address fault returns the partially executed frame and PRNG state to the host, which throws the stock exception. RAM and ROM circuits use one native frame per call to avoid consuming any later System.Random seed before a fault. Other eligible circuits retain the existing seed batching.
+
+## Fault-aware seed reservation experiment
+
+The C kernel reports the frame index at fault and the number of completed native frames separately. Its ABI and execution schedule remain unchanged. The candidate uses a second System.Random initialized from the same explicit seed, with a bounded queue of upcoming parameterless draws. It advances the authoritative System.Random only through the frame C actually entered, even when that frame throws. PCG state and the count of its draws come from the native context after the last arrival reached.
+
+Queued samples may also be crossed by normal host draws, including dynamic-order choices and memory initialization after a topology edit. The seeded .NET compatibility implementation consumes one sample for a normal ranged draw, two for a range wider than Int32.MaxValue, and one per output byte. Mixed-operation diagnostics cover queue reuse and exhaustion against the real runtime. Unseeded Random has no reproducible preview from a shared seed and keeps the established single-frame addressed-memory path. [Seeded .NET compatibility implementation](https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Private.CoreLib/src/System/Random.CompatImpl.cs)
+
+
+The runtime candidate was reverted after SUBLEQ-16 repeated its throughput regression. The retained scalar backend still uses one call per addressed-memory frame.

@@ -27,6 +27,12 @@ var backends = new List<ISimulationBackend> { new ReferenceSimulationBackend(), 
 var scalar = new NativeScalarBackend();
 if (scalar.IsAvailable) backends.Add(scalar);
 else if (args.Contains("--require-native")) throw new Exception("[DEV DIAGNOSTIC] Native scalar ABI/library unavailable.");
+if (args.Contains("--native-address-fault"))
+{
+	if (!scalar.IsAvailable) throw new Exception("[DEV DIAGNOSTIC] Native scalar ABI/library unavailable.");
+	CheckAddressFault(scalar, library, builtins.Single(chip => chip.ChipType == ChipType.Rom_256x16));
+	return;
+}
 const string componentPrefix = "--native-component=";
 string component = args.FirstOrDefault(arg => arg.StartsWith(componentPrefix, StringComparison.Ordinal));
 if (component != null)
@@ -120,6 +126,74 @@ if (scalar.IsAvailable)
 	CheckPersistentCache(scalar, library);
 	foreach (ChipType type in new[] { ChipType.Pulse, ChipType.Key, ChipType.dev_Ram_8Bit, ChipType.Rom_256x16 })
 		CheckNativeComponent(scalar, library, WrapBuiltin(builtins.Single(chip => chip.ChipType == type)));
+	CheckAddressFault(scalar, library, builtins.Single(chip => chip.ChipType == ChipType.Rom_256x16));
+}
+
+static void CheckAddressFault(ISimulationBackend scalar, CoreChipLibrary library, ChipDescription rom)
+{
+	// Two ordered arrivals let stock PCG select a valid or invalid raw ROM address.
+	var root = WrapBuiltin(rom);
+	root.InputPins = root.InputPins.Append(RootPin(1001, rom.InputPins[0].BitCount)).ToArray();
+	root.Wires = root.Wires.Append(Wire(1001, 1001, 1, rom.InputPins[0].ID)).ToArray();
+	const int seed = 31;
+	var options = new SimulationOptions { Seed = seed, StepsPerClockTransition = 11 };
+	using var stock = new StockOracle(root, library, seed, 11);
+	using var scalarSteps = scalar.CreateInstance(root, library, options);
+	using var batch = scalar.CreateInstance(root, library, options);
+	SetInputs(0);
+	for (int i = 0; i < 4; i++)
+	{
+		stock.Step();
+		scalarSteps.Step();
+		batch.Step();
+	}
+
+	SetInputs(256);
+	int completed = 0;
+	for (; completed < 32; completed++)
+	{
+		Exception oracleFault = Observe(stock.Step);
+		Exception scalarFault = Observe(() => scalarSteps.Step());
+		if (oracleFault?.GetType() != scalarFault?.GetType())
+			throw new Exception("[DEV DIAGNOSTIC] Scalar and stock faulted on different frames.");
+		if (oracleFault is IndexOutOfRangeException) break;
+		if (oracleFault != null) throw oracleFault;
+	}
+	var before = batch.GetMetrics();
+	if (completed == 0 || completed == 32 || Observe(() => batch.StepBatch(32)) is not IndexOutOfRangeException)
+		throw new Exception($"[DEV DIAGNOSTIC] Expected ROM fault inside a multi-frame request after successful frames, got {completed}.");
+	var after = batch.GetMetrics();
+	long nativeCalls = after.NativeBatches - before.NativeBatches;
+	if (nativeCalls < 1 || nativeCalls > completed + 1 || after.NativeSteps - before.NativeSteps != completed)
+		throw new Exception("[DEV DIAGNOSTIC] Wrong native call or completed-frame count after a multi-frame request fault.");
+	Compare("multi-frame ROM fault");
+	SetInputs(0);
+	for (int i = 0; i < 205; i++)
+	{
+		stock.Step();
+		scalarSteps.Step();
+	}
+	batch.StepBatch(205);
+	Compare("multi-frame ROM recovery");
+	Console.WriteLine($"[DEV DIAGNOSTIC] ROM fault after {completed} completed frames preserves partial state and recovers across reorders.");
+
+	void SetInputs(uint secondAddress)
+	{
+		stock.SetInput(0, 0);
+		stock.SetInput(1, secondAddress);
+		foreach (var candidate in new[] { scalarSteps, batch })
+		{
+			candidate.SetRootInput(0, 0);
+			candidate.SetRootInput(1, secondAddress);
+		}
+	}
+
+	void Compare(string checkpoint)
+	{
+		var expected = stock.CaptureSnapshot();
+		DifferentialRun.AssertMatch(checkpoint, expected, scalarSteps.CaptureSnapshot());
+		DifferentialRun.AssertMatch(checkpoint, expected, batch.CaptureSnapshot());
+	}
 }
 
 static void CheckNativeComponent(ISimulationBackend scalar, CoreChipLibrary library, ChipDescription root)

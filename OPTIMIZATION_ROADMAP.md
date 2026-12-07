@@ -48,3 +48,7 @@ The first persistent artifact covers the native routing tables. Keep it optional
 ## Scalar builtin coverage milestone
 
 The portable scalar backend covers eligible RAM, ROM, PULSE and KEY instances with stock memory, input and exception behavior. Native and fallback frame counts accompany throughput. RAM and ROM use one-frame calls so prefetching seeds cannot change the stock state after an address fault. Unity integration, Burst, advanced AVX2, mixed execution and further cache optimization are deferred to the next development session.
+
+## Addressed-memory batch trial outcome
+
+The seeded preview experiment preserved fault, RNG and reorder behavior. It reduced call count by 97.7× on each CPU copy, with a repeatable throughput loss on SUBLEQ-16. The one-frame addressed-memory baseline remains the default and current implementation. Any later batch candidate needs a measured representative throughput check in addition to full-state parity and call accounting.

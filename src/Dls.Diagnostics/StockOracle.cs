@@ -134,8 +134,19 @@ public sealed class StockOracle : IDisposable
 	{
 		ObjectDisposedException.ThrowIf(disposed, this);
 		Simulator.ApplyModifications();
-		Simulator.RunSimulationStep(root, inputs, audio);
+		int previousFrame = Simulator.simulationFrame;
+		try
+		{
+			Simulator.RunSimulationStep(root, inputs, audio);
+		}
+		finally
+		{
+			if (Simulator.simulationFrame != previousFrame) CountFramePcgCalls();
+		}
+	}
 
+	private void CountFramePcgCalls()
+	{
 		// Each stock PCG call advances the state once. The odd increment and
 		// multiplier congruent to 1 mod 4 give a full period modulo 2^32.
 		uint state = Random.LastFrameSeed;

@@ -156,3 +156,20 @@ MainTest control runs used the same warmup and seed, then timed 10,240 evaluated
 | ALU-8 | 40,912 | 114,316 | 10,138 | 102 | 51,970 |
 
 Both MainTest control runs used 256 native calls per timed sample. The CPU-copy timings exercise the addressed-memory one-frame call path separately.
+
+## Fault-aware batching trial
+
+Release build completed with zero warnings and errors. All three backends again matched 14,658 full stock snapshots each. A seeded ROM fault after two successful frames matched stock and scalar stepping, including pending pin arrivals, the PCG draw in the faulting frame and recovery across reorder boundaries. First-frame RAM/ROM fault and recovery also matched. The first mid-batch run exposed a diagnostic issue where the stock adapter omitted draws on an exception. The adapter now counts them without modifying the stock simulator. The seeded Random preview also matched plain System.Random with mixed ranged and byte draws after a partial commit.
+
+Full-state checks on isolated CPU copies ran 522 frames with seven full checkpoints for each binary and workload. Each binary matched stock at every checkpoint, and both produced identical full snapshots. The batched candidate executed 516 native and six fallback frames in 11 native calls, where the retained binary used 516 calls.
+
+Performance used the portable scalar DLL, seed 21, steady input, a 2,048-frame warmup and 8,192 timed frames. Five separate process pairs per circuit alternated the execution order. Each sample evaluated all 8,192 frames, with 8,110 in C and 82 in the managed reorder path. Every sample used zero managed bytes during stepping, advanced zero frames logically and skipped zero frames. The candidate reduced the call count from 8,110 to 83 on every workload.
+
+| Isolated CPU copy | Retained median SPS | Batched median SPS | Gate evaluations per sample |
+| --- | ---: | ---: | ---: |
+| SUBLEQ-16 Complete | 10,690 | 10,589 | 2,449,408 |
+| TTA32-SC | 9,811 | 10,094 | 2,802,347 |
+| TTA32-DC | 6,110 | 6,240 | 3,728,043 |
+
+
+A confirmation run on SUBLEQ-16 used seven alternating pairs of 16,384 timed frames, with the same warmup and affinity mask for both binaries. The retained scalar median was 10,614 SPS and the batched median was 10,534 SPS. Five of seven pairs were slower with batching. Each sample evaluated all frames with 16,220 native frames, 164 fallback frames, 4,898,816 gate evaluations, zero managed stepping bytes, and zero skipped or logically advanced frames. Calls were 16,220 with the retained scalar build and 165 with batching. The runtime change was reverted based on the repeated SUBLEQ-16 regression. The compiled stock diagnostic changes are retained.

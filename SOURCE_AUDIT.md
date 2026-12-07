@@ -111,3 +111,7 @@ The native route program groups the same ordered arrivals by stock propagation p
 ## 6. Native stateful operations
 
 The stock evaluator uses packed pin values for PULSE, casts the KEY code to a UTF-16 character, treats RAM word 256 as both the clock latch and an addressable word, and bounds ROM reads by its loaded array. The scalar port preserves these behaviors. Directed diagnostics cover held-high and disconnected pulses, key masks and key-code edits, RAM writes and reset, ROM byte order, and full partial-frame state and recovery after out-of-range reads. The original simulator remains the comparison oracle.
+
+## Addressed-memory batch investigation
+
+The native scalar kernel already stops at the first address fault and returns the entered frame index, completed-frame count, PCG state and memory changes. The .NET caller can commit exactly that many frame seeds, including the faulting frame, and leave later seeds for a retry. The untouched stock simulator is still the oracle. Its diagnostic adapter now reconstructs the PCG draw count even when an entered frame throws.
