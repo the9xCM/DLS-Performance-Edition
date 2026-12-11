@@ -65,3 +65,9 @@ dotnet run --project .\src\Dls.Headless\Dls.Headless.csproj -c Release -- --help
 - `OPTIMIZATION_ROADMAP.md` — Phased optimization plan and SPS targets (aspirational).
 - `TEST_RESULTS.md` — Measured diagnostic outputs and benchmark logs (facts only).
 - `TASK_QUEUE.md` — Ordered next engineering tasks.
+
+## Desktop design and build preservation
+
+- Preserve the upstream DLS interaction model, typography, pixel-art title, colors, geometry, spacing, icons and author attribution. Extend existing Unity controls and UI patterns. Keep branding work out of performance and compatibility changes.
+- Inspect the running desktop application when qualifying visual or interaction behavior. Use isolated project data and a separate experimental output directory, preserving the working player and the DirectIR visual synchronization path.
+- Review existing DLS interfaces before adding UI. Unslop may inform an audit. Deliberately preserve DLS's established visual language. [Unslop](https://github.com/heydamir/unslop)

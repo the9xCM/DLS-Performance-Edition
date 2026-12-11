@@ -56,3 +56,8 @@ The seeded preview experiment preserved fault, RNG and reorder behavior. It redu
 ## Scalar reorder milestone
 
 Eligible circuits can now execute all ordinary and reorder frames through portable scalar C. The host still provides exact random samples. Track completed native frames separately from managed fallback and from native calls. Addressed-memory execution retains its one-frame calls so a fault cannot consume seeds for later frames.
+
+
+## Loaded campaign milestone
+
+The loaded b6d37fc baseline is 10,710.5 median native SPS on the supplied PrimeSieve768 program. It is separate from the idle desktop sample. Each experiment must compare equivalent external clock stimuli, route ordering, completed frames and fault semantics against the immediately previous measured baseline. Circuit-specific compilation should start from provenance of ordered deliveries, including the materialization cost of nested inspection.

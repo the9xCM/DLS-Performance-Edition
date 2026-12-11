@@ -1,0 +1,56 @@
+# DLS Performance Edition handoff
+
+## Revisions and desktop artifacts
+
+The engineering baseline at campaign entry was b6d37fc. The requested GUI checkout also pointed to b6d37fc, with uncommitted VisualFix source, Mono settings and an ABI v5 plugin. Preserved the user's original checkout and build. The exact 131-file working player was copied and checked file by file with SHA-256.
+
+| Item | Location |
+| --- | --- |
+| Original working player | C:/Users/NTCommander/DLS-PE-GUI-Test/Builds/VisualFix/DigitalLogicSimulator.exe |
+| Hash-verified preserved player | C:/Users/NTCommander/Documents/Codex/dls-campaign/VisualFix-Preserved/DigitalLogicSimulator.exe |
+| Captured Unity baseline, commit 5e2d258 | C:/Users/NTCommander/Documents/Codex/dls-campaign/VisualFix-Source |
+| Unmodified source rebuild | C:/Users/NTCommander/Documents/Codex/dls-campaign/VisualFix-Rebuilt-Licensed/DigitalLogicSimulator.exe |
+| Experimental Unity source | C:/Users/NTCommander/Documents/Codex/dls-campaign/VisualFix-Inspection-Source |
+| Isolated test data | C:/Users/NTCommander/Documents/Codex/dls-campaign/Inspection-Data |
+
+The host identified as Ryzen 5 5600, AMD64 family 25 model 33, Windows x64. Unity 6000.0.46f1 built the Mono player. GCC 16.1.0 built the portable x64 DLL using O3, x86-64, znver3 tuning and vectorization disabled. .NET SDK was 10.0.400.
+
+## Reproduce a desktop build
+
+Run the script against either staged source path, using a fresh output directory. It checks that the bundled DLL hash equals the staged plugin. Do not run the historical patching CLI against the existing VisualFix working tree. Builds and validation use copy-only data through the experimental player's opt-in dlsDataPath argument. The first sandboxed Unity attempt exited 199 after a 60-second licensing IPC timeout. The same installed licensed editor succeeded for the staged project with scoped approval. The unmodified reproduction has the same launcher and bundled native DLL hashes as VisualFix. Managed assembly hashes differ, so treat it as a source reproduction rather than a bit-for-bit build.
+
+```powershell
+$campaign = 'C:/Users/NTCommander/Documents/Codex/dls-campaign'
+$unity = 'C:/Program Files/Unity/Hub/Editor/6000.0.46f1/Editor/Unity.exe'
+& "$campaign/build_visualfix_player.ps1" -ProjectPath "$campaign/VisualFix-Inspection-Source" -OutputDirectory "$campaign/Next-Inspection" -UnityExe $unity
+& "$campaign/Next-Inspection/DigitalLogicSimulator.exe" -dlsDataPath "$campaign/Inspection-Data" -logFile "$campaign/next-inspection.log"
+```
+
+## Verified campaign results
+
+- The inspected player loaded MainTest and the isolated SUBLEQ project, rendered RAM-sync buses and seven-segment values, entered a nested register view, and displayed pause and one-step execution. It selected the native backend and used DirectIR readback. The idle SUBLEQ desktop preference showed 9,717 SPS at a 10,000 SPS cap. This window did not run a loaded program.
+- Standalone native Buzzer v6 and DOT/RGB v7 were verified separately. See BUILTIN_COMPATIBILITY.md and TEST_RESULTS.md for precise coverage. Keep the companion DLL paired with its host assembly.
+- Renderer shutdown was isolated from the simulator. The VisualFix baseline logged 17 automatic ComputeBuffer disposals on exit. The rebuilt shutdown fix displayed RAM-sync and exited with zero such warnings.
+- PrimeSieve768, RSA16, PiVM16, PiCruncher, SHA Compact and SHA Fast booted from actual supplied files in the isolated complete SUBLEQ circuit. The development loader read back all 1,024 RAM words and matched six full stock/native checkpoints while observing retirement. These are development diagnostics and preserve the independent qualification restriction.
+
+## Loaded development benchmark
+
+From the conversation workspace, the scratch LoadedSubleq runner accepts an isolated project folder and a real HEX file. Its no-timing path compares full snapshots. Supply an absolute EngineArtifacts directory at build time to select another built DLS revision. Program images remain outside the engineering repository.
+
+```powershell
+$runner = 'work/dls-loaded-subleq/LoadedSubleq.csproj'
+$image = Join-Path $env:USERPROFILE 'Downloads/PrimeSieve768.hex'
+dotnet run --project $runner -c Release --no-build -- work/dls-loaded-subleq/fixture $image
+dotnet run --project $runner -c Release --no-build -- work/dls-loaded-subleq/fixture $image --time 81920
+```
+
+The timed b6d37fc baseline advanced 228 actual instructions over 81,920 frames in each run. Native median was 10,710.5 SPS and compact managed median was 5,487.8 SPS from three paired runs, both at zero timed managed allocations. Native used one C call per frame with no managed fallback, skips or logical advances. Program completion in DLS, independent qualification and the 100,000 sustained loaded TPS milestone remain open.
+
+
+## December 11 desktop completion checkpoint
+
+The engineering audio lifecycle is at d563247, following independent Buzzer and display commits b4770c0 and 54fb429. The staged Unity source is at 1d5bb63. Its built player is C:/Users/NTCommander/Documents/Codex/dls-campaign/VisualFix-Complete-Builtins/DigitalLogicSimulator.exe. Use the isolated data argument in the commands above and add -dlsAudioDiagnostics to reproduce the output peak diagnostic.
+
+In actual Unity, BuzzTest used the native backend for every reported completed frame. The output callback reported peak 0.022640, then about 0.013246 after changing pitch. Pause settled to zero while frame 2489 stayed fixed, resume restored the tone, and clearing volume restored zero while frames advanced. Shutdown produced zero ComputeBuffer disposal warnings. The original VisualFix binary and source checkout are retained separately. The full desktop interaction acceptance matrix has remaining rows, including display-memory editing and loaded CPU playback.
+
+Current performance experiments use work/dls-campaign-v7-base (d563247) as their common host and portable DLL baseline. Staged C-only unchanged slot-store elision uses ABI v7. Two isolated route-descriptor prototypes stage comparisons with the same gate evaluations, arrivals and state invariants. Use TEST_RESULTS.md for the measured acceptance decision before publishing one.

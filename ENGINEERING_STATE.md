@@ -48,3 +48,8 @@ A seeded preview of System.Random reduced the three CPU copies from 8,110 to 83 
 ## Native reorder frames
 
 The portable scalar backend now executes initial, edit-triggered and periodic reorder frames in C. The host continues supplying the same System.Random frame seed and answers stalled-child selection through the existing ranged call. Circuits with addressed memory still make one native call per frame. Managed execution remains available for ineligible circuits, audio timing and the existing signed frame rollover guard.
+
+
+## Unity and complete scalar builtin coverage
+
+The December 11 campaign captures the VisualFix baseline separately from the user's working checkout. Native ABI v7 covers all 30 entries through opcodes, wire topology, or presentation. VCC and GND are absent from the pinned stock source. See BUILTIN_COMPATIBILITY.md for coverage and HANDOFF.md for the paths and build recipe. The actual v7 Unity build verified Buzzer output, pause, resume, and mute through a diagnostic peak in the audio callback. Existing DirectIR readback is retained.

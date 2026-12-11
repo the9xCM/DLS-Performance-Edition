@@ -119,3 +119,14 @@ The native scalar kernel already stops at the first address fault and returns th
 ## Native reorder parity
 
 The retained host tree walk handled initial, edit-triggered and periodic passes because ordinary replay has no readiness-based selection. Full order discovery and periodic adjacent swaps now share the native evaluator and its ordered arrivals. The .NET host performs each required System.Random draw against the same instance at the original point. The pinned simulator, qualification rules and original CPU projects remain preserved.
+
+
+## Builtins, audio and work elimination
+
+The pinned catalogue has 30 entries. There are no VCC/GND names or primitive cases. Buzzer uses raw low-16-bit pitch and volume, including the partial registration before an out-of-range pitch faults. DOT and RGB expose frame-ordered front/back buffers and raw word aliases. Full details and limitations are in BUILTIN_COMPATIBILITY.md.
+
+A captured SUBLEQ native frame delivered 18,744 route arrivals. These include 16,604 single-driver input arrivals and 2,076 single-driver non-input arrivals. Sixty-four arrivals reached 16 multi-driver targets. Every route still has to deliver its stock event. The single-driver work is an opportunity to avoid only redundant state reads and stores.
+
+Verilator's dependency partitioning and static region ordering are a useful way to structure a compilation experiment. DLS regions need an explicit proof for packed floating values, exact arrival positions, ready-state history, faults and inspection state before they can omit work. [Verilator internals](https://github.com/verilator/verilator/blob/master/docs/internals.rst)
+
+Thorium publishes distinct compiler profiles and uses PGO and ThinLTO. DLS can apply the same separation of training workloads and held-out checks, with its own portable and Zen 3 flags. [Thorium](https://thorium.rocks/)

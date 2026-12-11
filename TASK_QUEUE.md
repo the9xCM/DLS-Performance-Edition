@@ -54,3 +54,10 @@ The pinned upstream simulator remains the oracle. Preserve independent qualifica
 
 1. Retain stock-paired full-state diagnostics over seeded feedback, live edits and startup and periodic address faults.
 2. Use the scalar reorder checkpoint as the performance baseline. Preserve the addressed-memory fault boundary and the original CPU projects and qualification restrictions.
+
+
+## December 11 campaign continuation
+
+1. Retain the independently verified Buzzer and display increments and the tested Unity checkpoint. Run remaining desktop interaction diagnostics on copies, including live display-memory edits and loaded playback.
+2. Measure exact route optimizations on the ABI v7 baseline. Retain only changes with complete full-state parity and representative throughput evidence.
+3. Continue loaded completion and verify program output against independently derived values. Preserve the stock oracle and qualification policy.

@@ -90,3 +90,8 @@ The runtime candidate was reverted after SUBLEQ-16 repeated its throughput regre
 Scalar companion revision 5 (424 bytes on Windows x64) shares live child indices, a compiled array of chip arrival ranges and readiness criteria, and a host callback. The kernel searches for the first ready child during a full order pass. If no child is ready, it makes the stock ranged System.Random call and applies the stock bus preference. Periodic reorder uses the existing PCG call before checking whether the adjacent child is a bus origin. All gate evaluation and ordered arrivals remain in C on eligible frames. The immutable cache format is unchanged.
 
 A partial frame returns the consumed RNG state, mutated child order and completed-frame count. A faulting initial or edit-triggered pass leaves the order pass pending. Any partial periodic swaps still rebuild the native replay schedule from the live child order. Managed replay regenerates its own schedule from shared state only if a later managed fallback needs it.
+
+
+## Unity audio and presentation ownership
+
+The native kernel emits Buzzer notes in visit order, including any faulting note. The host reuses stock-compatible smoothing and clocks. Pausing routes audio through the active instance without executing a simulation frame. Silent circuits keep the ordinary native path when audio clocks are enabled. The Unity bridge publishes active amplitudes to the existing synthesizer and clears them on mute or replacement. The simulation worker finishes before the native instance is disposed. The renderer releases its own command and compute buffers on player shutdown. These ownership changes avoid applying stock logic solely to synchronize rendering.
