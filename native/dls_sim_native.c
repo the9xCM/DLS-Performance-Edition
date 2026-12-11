@@ -47,6 +47,9 @@ typedef struct {
     uint8_t *ready_events;
     int32_t ready_plan;
     int32_t ready_current;
+    int32_t *replay_sources;
+    int32_t pending_arrivals;
+    int32_t pending_frame;
 } scalar_context;
 
 SIZE(scalar_operation, 16);
@@ -54,7 +57,7 @@ SIZE(scalar_pin, 16);
 SIZE(scalar_arrival, 16);
 SIZE(scalar_memory, 8);
 SIZE(scalar_chip, 32);
-SIZE(scalar_context, 472);
+SIZE(scalar_context, 488);
 OFFSET(scalar_context, schedule, 296);
 OFFSET(scalar_context, frame_seeds, 344);
 OFFSET(scalar_context, schedule_count, 360);
@@ -67,6 +70,8 @@ OFFSET(scalar_context, swaps, 416);
 OFFSET(scalar_context, buzzer_notes, 424);
 OFFSET(scalar_context, ready_final, 440);
 OFFSET(scalar_context, ready_plan, 464);
+OFFSET(scalar_context, replay_sources, 472);
+OFFSET(scalar_context, pending_frame, 484);
 OFFSET(scalar_context, buzzer_note_count, 432);
 
 #ifdef DLS_ZEN3_BUILD
@@ -81,7 +86,7 @@ EXPORT uint32_t dls_scalar_contract(void)
         !__builtin_cpu_supports("popcnt"))
         return 0;
 #endif
-    return ((uint32_t)DLS_IR_ABI_REVISION << 24) | (10u << 16) | (uint32_t)sizeof(scalar_context);
+    return ((uint32_t)DLS_IR_ABI_REVISION << 24) | (11u << 16) | (uint32_t)sizeof(scalar_context);
 }
 
 static inline int random_bool(ir_context *ir)
@@ -120,8 +125,16 @@ static inline void propagate(scalar_context *ctx, int32_t start, int32_t count, 
 {
     ir_context *ir = &ctx->ir;
     for (int32_t i = start; i < start + count; i++) {
-        int32_t source = ctx->route_sources[i];
+        int32_t source = track_ready ? ctx->route_sources[i] : ctx->replay_sources[i];
         int32_t target = ir->aux_slots[i];
+        if (source < 0) {
+            uint32_t incoming = ir->slots[~source];
+            if (incoming != ir->slots[target]) {
+                ir->slots[target] = incoming;
+                mark(ctx, ctx->pins[target].owner);
+            }
+            continue;
+        }
         scalar_arrival *arrival = &ctx->arrivals[target];
         int32_t arrived = arrival->frame == ir->simulation_frame ? arrival->count : 0;
         uint32_t incoming = ir->slots[source];
@@ -350,12 +363,29 @@ static void append_schedule(scalar_context *ctx, int32_t chip, int32_t *length)
     }
 }
 
+static inline void publish_arrival(scalar_context *ctx, int32_t target, int32_t source, int32_t frame)
+{
+    const scalar_pin *origin = &ctx->pins[source];
+    ctx->arrivals[target] = (scalar_arrival){frame, 1, origin->id, origin->parent_id};
+}
+
+static void materialize_pending_arrivals(scalar_context *ctx)
+{
+    if (!ctx->pending_arrivals) return;
+    for (int32_t target = 0; target < ctx->ir.slot_count; target++) {
+        int32_t origin = ctx->ready_counts[target];
+        if (origin < 0) publish_arrival(ctx, target, ~origin, ctx->pending_frame);
+    }
+    ctx->pending_arrivals = 0;
+}
+
 EXPORT int32_t dls_scalar_reorder(scalar_context *ctx)
 {
     ir_context *ir = &ctx->ir;
     if (ir->max_steps != 1 || ir->simulation_frame < 0 || ir->simulation_frame == INT32_MAX ||
         (!ctx->reorder_all && ir->simulation_frame % 100 != 0) || ctx->chip_count < 1)
         return 0;
+    materialize_pending_arrivals(ctx);
     ir->pcg_state = ctx->frame_seeds[0];
     ir->simulation_frame++;
     for (int32_t input = 0; input < ir->root_input_count; input++)
@@ -390,23 +420,43 @@ static void plan_readiness(scalar_context *ctx)
         for (int32_t edge = op.start; edge < op.start + op.count; edge++) {
             int32_t target = ctx->ir.aux_slots[edge];
             scalar_pin pin = ctx->pins[target];
-            if (pin.ready_after <= 0 || ++ctx->ready_counts[target] != pin.ready_after) continue;
+            int32_t received = ++ctx->ready_counts[target];
+            if (pin.ready_after <= 0 || received != pin.ready_after) continue;
             if (ctx->ready_final[pin.owner] < 0) return;
             ctx->ready_events[edge] = 1;
             ctx->ready_final[pin.owner]++;
         }
         if (op.kind != INPUTS) ctx->ready_final[op.chip] = 0;
     }
+    /* Each actual schedule edge is delivered once. Targets with exactly one
+     * scheduled arrival have frame, count and identity derived from that edge. */
+    for (int32_t i = 0; i < ctx->schedule_count; i++) {
+        scalar_operation op = ctx->schedule[i];
+        for (int32_t edge = op.start; edge < op.start + op.count; edge++) {
+            int32_t target = ctx->ir.aux_slots[edge], source = ctx->route_sources[edge];
+            if (ctx->ready_counts[target] == 1) {
+                source = ~source;
+                /* Counts are scratch after planning. Complemented indices mark
+                 * the targets whose metadata must be materialized. */
+                ctx->ready_counts[target] = source;
+            }
+            ctx->replay_sources[edge] = source;
+        }
+    }
     ctx->ready_plan = READY_REPLAY;
 }
 
 static void restore_ready_prefix(scalar_context *ctx, int32_t completed)
 {
+    materialize_pending_arrivals(ctx);
     for (int32_t i = 0; i < completed; i++) {
         scalar_operation op = ctx->schedule[i];
-        for (int32_t edge = op.start; edge < op.start + op.count; edge++)
-            if (ctx->ready_events[edge])
-                ctx->ready[ctx->pins[ctx->ir.aux_slots[edge]].owner]++;
+        for (int32_t edge = op.start; edge < op.start + op.count; edge++) {
+            int32_t target = ctx->ir.aux_slots[edge];
+            if (ctx->ready_events[edge]) ctx->ready[ctx->pins[target].owner]++;
+            int32_t source = ctx->replay_sources[edge];
+            if (source < 0) publish_arrival(ctx, target, ~source, ctx->ir.simulation_frame);
+        }
         if (op.kind != INPUTS) ctx->ready[op.chip] = 0;
     }
     ctx->ready_current = 0;
@@ -427,6 +477,10 @@ static inline int replay_frame(scalar_context *ctx, int lazy_ready)
         for (int32_t chip = 0; chip < ctx->chip_count; chip++)
             if (ctx->ready_final[chip] >= 0) ctx->ready[chip] = ctx->ready_final[chip];
         ctx->ready_current = 1;
+    }
+    if (lazy_ready) {
+        ctx->pending_arrivals = 1;
+        ctx->pending_frame = ctx->ir.simulation_frame;
     }
     return 1;
 }

@@ -99,3 +99,7 @@ The native kernel emits Buzzer notes in visit order, including any faulting note
 ## Materialized readiness on fixed-order replay
 
 For a schedule that visits every contributing owner before the end of the frame, the incoming edge at which a pin reaches its ready count is a function of the scheduled route order. The last output reset of each owner determines its terminal readiness. The compiled plan snapshots this terminal value and flags the increment-producing edges. Runtime omits readiness traffic only during that fixed simulation replay. Readiness is eagerly evaluated on a stock order pass, and late increments or resets after a partial address fault are applied by replaying the executed bookkeeping prefix without re-running any gate, delivery, or random operation. A changed schedule invalidates the plan. Circuits with increments into an unreset owner and wrapped frame epochs keep eager behavior.
+
+## Deferred single-arrival metadata
+
+A fixed schedule determines which pins receive exactly one delivery. Native replay computes that delivery normally, but the final frame index, count of one and source ID can be derived from the route without storing the record every frame. The record is materialized before an order pass, a full snapshot or managed execution. A fault reconstructs the previous final frame and the completed prefix of the faulting frame. Multi-driver arrivals remain eager so PCG draws and transient states are preserved. Unity projects already bound source and owner IDs directly for this case, avoiding a full graph walk for visual sync.

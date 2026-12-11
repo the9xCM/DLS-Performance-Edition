@@ -62,3 +62,7 @@ The first retained C change elides only unchanged signal slot stores. It leaves 
 ## Readiness replay checkpoint
 
 The selected portable ABI v10 engine removes routine readiness increments and resets from eligible fixed schedules. Reorder frames perform eager stock readiness. On a fault, the kernel replays only the completed readiness prefix and synchronizes it before throwing. It uses eager processing if a non-reset owner can carry increments across frames or the frame counter has wrapped. The readiness A/B increased loaded PrimeSieve768 from 11,511.0 to 15,963.0 median SPS (+38.93% median paired change) with zero fallback, skips, and stepping allocations. Single-driver tag/identity variants and the direct L0 dirty check remain experimental. See TEST_RESULTS.md for evidence and BUILD instructions above for the separate desktop workspace.
+
+## Deferred arrival checkpoint
+
+The retained ABI v11 portable scalar runtime reached 27,229.2 SPS in the directly paired loaded run, up from 15,873.5 with ABI v10. It keeps every signal delivery and makes single-driver arrival metadata exact on observation. The independent review covered deferred flags, the reorder handoff, fault prefix, wrap, managed observers and the staged DirectIR per-pin projection. The previous Unity player remains available with ABI v7. The ABI v11 Unity integration requires a fresh player build and readback check. The most recent verified engine results are in TEST_RESULTS.md.

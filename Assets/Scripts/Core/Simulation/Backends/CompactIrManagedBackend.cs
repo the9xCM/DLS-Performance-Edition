@@ -97,6 +97,7 @@ namespace DLS.Core.Simulation.Backends
 
 		void StepManaged(int count)
 		{
+			MaterializeNativeArrivals();
 			if (managedScheduleStale) RebuildSchedule();
 			for (int i = 0; i < count; i++)
 			{
@@ -328,6 +329,7 @@ namespace DLS.Core.Simulation.Backends
 		void SyncGraph()
 		{
 			EnsureLayout();
+			MaterializeNativeArrivals();
 			for (int i = 0; i < ir.Chips.Length; i++)
 			{
 				IrChip layout = ir.Chips[i];

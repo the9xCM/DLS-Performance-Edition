@@ -23,7 +23,7 @@ namespace DLS.Core.Simulation.Backends
 	internal sealed partial class CompactIrManagedInstance
 	{
 		const int NativeBatchLimit = 99;
-		const int NativeScalarAbiRevision = 10;
+		const int NativeScalarAbiRevision = 11;
 		const int EagerReadyPlan = 1;
 		NativePin[] nativePins;
 		int[] nativeGateByChip;
@@ -38,6 +38,9 @@ namespace DLS.Core.Simulation.Backends
 		byte[] nativeReadyEvents;
 		int nativeReadyPlan;
 		int nativeReadyCurrent;
+		int[] nativeReplaySources;
+		int nativePendingArrivals;
+		int nativePendingFrame;
 		bool managedScheduleStale;
 		[UnmanagedFunctionPointer(CallingConvention.Cdecl)]
 		delegate int OrderChoice(int count);
@@ -58,7 +61,8 @@ namespace DLS.Core.Simulation.Backends
 			+ (nativeBuzzerNotes?.LongLength ?? 0) * sizeof(uint)
 			+ (nativeMemory?.LongLength ?? 0) * 2 * sizeof(int)
 			+ nativeChips.LongLength * 8 * sizeof(int)
-			+ (nativeReadyFinal.LongLength + nativeReadyCounts.LongLength) * sizeof(int) + nativeReadyEvents.LongLength;
+			+ (nativeReadyFinal.LongLength + nativeReadyCounts.LongLength + nativeReplaySources.LongLength) * sizeof(int)
+			+ nativeReadyEvents.LongLength;
 
 		[StructLayout(LayoutKind.Sequential)]
 		struct NativeChip
@@ -112,6 +116,9 @@ namespace DLS.Core.Simulation.Backends
 			internal byte* ReadyEvents;
 			internal int ReadyPlan;
 			internal int ReadyCurrent;
+			internal int* ReplaySources;
+			internal int PendingArrivals;
+			internal int PendingFrame;
 		}
 
 		[DllImport("dls_sim_native", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -132,7 +139,7 @@ namespace DLS.Core.Simulation.Backends
 				IrNativeAbi.ValidateManagedX64Layout();
 				if (Marshal.SizeOf<ScheduledOperation>() != 16 || Marshal.SizeOf<NativePin>() != 16
 					|| Marshal.SizeOf<IrPinArrival>() != 16 || Marshal.SizeOf<NativeMemory>() != 8
-					|| Marshal.SizeOf<NativeChip>() != 32 || Marshal.SizeOf<NativeBatch>() != 472
+					|| Marshal.SizeOf<NativeChip>() != 32 || Marshal.SizeOf<NativeBatch>() != 488
 					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.Schedule)).ToInt64() != 296
 					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.FrameSeeds)).ToInt64() != 344
 					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.ScheduleCount)).ToInt64() != 360
@@ -145,9 +152,11 @@ namespace DLS.Core.Simulation.Backends
 					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.BuzzerNotes)).ToInt64() != 424
 					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.BuzzerNoteCount)).ToInt64() != 432
 					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.ReadyFinal)).ToInt64() != 440
-					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.ReadyPlan)).ToInt64() != 464)
+					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.ReadyPlan)).ToInt64() != 464
+					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.ReplaySources)).ToInt64() != 472
+					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.PendingFrame)).ToInt64() != 484)
 					return false;
-				uint expected = ((uint)IrNativeAbi.Revision << 24) | ((uint)NativeScalarAbiRevision << 16) | 472u;
+				uint expected = ((uint)IrNativeAbi.Revision << 24) | ((uint)NativeScalarAbiRevision << 16) | 488u;
 				return dls_scalar_contract() == expected;
 			}
 			catch (DllNotFoundException) { return false; }
@@ -170,6 +179,9 @@ namespace DLS.Core.Simulation.Backends
 			nativeReadyEvents = null;
 			nativeReadyPlan = 0;
 			nativeReadyCurrent = 0;
+			nativeReplaySources = null;
+			nativePendingArrivals = 0;
+			nativePendingFrame = 0;
 			managedScheduleStale = false;
 			hasAddressedMemory = false;
 			bool hasMemory = false;
@@ -194,6 +206,7 @@ namespace DLS.Core.Simulation.Backends
 			nativeReadyFinal = new int[ir.Chips.Length];
 			nativeReadyCounts = new int[ir.Pins.Length];
 			nativeReadyEvents = new byte[ir.ArrivalTargets.Length];
+			nativeReplaySources = new int[ir.ArrivalTargets.Length];
 			if (orderChoice == null)
 			{
 				orderChoice = count => State.Rng.Next(0, count);
@@ -266,6 +279,24 @@ namespace DLS.Core.Simulation.Backends
 			}
 		}
 
+		// Observers and managed execution must see the actual arrival state for
+		// the last completed frame. Ordinary native replay defers derived records.
+		void MaterializeNativeArrivals()
+		{
+			if (nativePendingArrivals == 0) return;
+			for (int target = 0; target < nativeReadyCounts.Length; target++)
+			{
+				int origin = nativeReadyCounts[target];
+				if (origin >= 0) continue;
+				NativePin source = nativePins[~origin];
+				arrivals[target] = new IrPinArrival
+				{
+					LastFrame = nativePendingFrame, Count = 1, LatestSource = source.Id, LatestOwner = source.ParentId
+				};
+			}
+			nativePendingArrivals = 0;
+		}
+
 		static bool SupportsNative(IrChip chip, IrOpKind op)
 		{
 			if (op == IrOpKind.Key && chip.MemoryLength < 1) return false;
@@ -335,7 +366,7 @@ namespace DLS.Core.Simulation.Backends
 			fixed (long* keyboardMask = &Keyboard.NativeMask)
 			fixed (int* root = ir.RootInputSlots, targets = ir.ArrivalTargets, gateIds = nativeGateByChip, readiness = ready)
 			fixed (int* sources = nativeRouteSources, childIndices = children)
-			fixed (int* readyFinal = nativeReadyFinal, readyCounts = nativeReadyCounts)
+			fixed (int* readyFinal = nativeReadyFinal, readyCounts = nativeReadyCounts, replaySources = nativeReplaySources)
 			fixed (byte* readyEvents = nativeReadyEvents)
 			fixed (IrGateHot* gates = ir.Gates)
 			fixed (ScheduledOperation* ops = nativeSchedule)
@@ -361,7 +392,8 @@ namespace DLS.Core.Simulation.Backends
 					Chips = chips, Children = childIndices, Choose = orderChoicePointer, ReorderAll = State.NeedsOrderPass ? 1 : 0,
 					BuzzerNotes = notes, ReadyFinal = readyFinal, ReadyCounts = readyCounts, ReadyEvents = readyEvents,
 					ReadyPlan = State.TotalSteps == State.SimulationFrame ? nativeReadyPlan : EagerReadyPlan,
-					ReadyCurrent = nativeReadyCurrent
+					ReadyCurrent = nativeReadyCurrent, ReplaySources = replaySources,
+					PendingArrivals = nativePendingArrivals, PendingFrame = nativePendingFrame
 				};
 				int result = reorder ? dls_scalar_reorder(&batch) : dls_scalar_step(&batch);
 				if (reorder) GC.KeepAlive(orderChoice);
@@ -370,6 +402,8 @@ namespace DLS.Core.Simulation.Backends
 
 				nativeReadyPlan = batch.ReadyPlan;
 				nativeReadyCurrent = batch.ReadyCurrent;
+				nativePendingArrivals = batch.PendingArrivals;
+				nativePendingFrame = batch.PendingFrame;
 				State.CanDynamicReorderThisFrame = reorder && State.SimulationFrame % 100 == 0;
 				State.TotalSteps += batch.Ir.SimulationFrame - State.SimulationFrame;
 				State.SimulationFrame = batch.Ir.SimulationFrame;

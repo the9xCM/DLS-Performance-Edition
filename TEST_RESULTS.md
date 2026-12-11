@@ -236,3 +236,25 @@ The portable ABI v10 readiness candidate and the ABI v7 direct L0 dirty candidat
 | DISP-7 | 877,876 | 878,840 | 1,143,951 | 874,291 |
 
 Readiness replay was retained. Its median paired gains were 38.93% loaded, 36.94% TTA32-DC, 34.29% TTA32-SC, and 29.23% to 36.54% across the remaining workloads. V9 was rejected after inconsistent position in the follow-on comparison, including a -2.92% paired RAM-sync result. The direct dirty-word path was also left out. At +0.96% loaded, its gains were small and the TTA and DISP cases mixed. It preserved the bitmap invariant and can be revisited only on stronger evidence.
+
+## Deferred single-arrival records
+
+Portable ABI v11 passed 14,658 full-state stock snapshots per backend and the directed diagnostics, including partial frames, reorder failures, live edits, rebooted audio and addressed displays. Loaded PrimeSieve768 matched all six stock/native checkpoints. The staged desktop projection also received an independent source review of observer correctness.
+
+Three paired rounds at matching stimuli compared the baseline ABI v10 to v11. All 40,960 loaded frames per sample ran in C, using 40,960 calls, retiring 114 instructions and evaluating 15,853,229 gates with no stepping allocations, fallback, skips or logical advances.
+
+| Workload | ABI v10 portable median SPS | ABI v11 portable median SPS | Median paired increase |
+| --- | ---: | ---: | ---: |
+| Loaded PrimeSieve768 | 15,873.5 | 27,229.2 | 71.78% |
+| TTA32-DC | 9,298 | 17,219 | 83.94% |
+| TTA32-SC | 15,456 | 29,492 | 90.65% |
+| RAM-sync | 2,969 | 5,524 | 85.62% |
+| MEM-256 | 26,626 | 55,422 | 108.20% |
+| ALU-8 | 206,877 | 367,669 | 75.91% |
+| DISP-7 | 1,123,486 | 1,981,735 | 76.39% |
+
+The retained optimization only defers derivable single-arrival records. It delivers all signals and retains ordered multi-driver contention, PCG and other updates. The entire target record is published before stock reordering, snapshots and managed execution. Fault handling publishes the preceding complete frame and the exact current prefix. Staged DirectIR readback projects only the bound source and owner IDs.
+
+## Compiler-only ABI v10 comparison
+
+GCC 16.1 portable PGO trained on separate TTA32-DC, ALU-8 and BuzzTest runs. Its held-out loaded PrimeSieve768 median was 19,001.8 SPS versus 15,878.2 for plain portable (+19.67% median paired). Held-out TTA32-SC, RAM-sync, MEM-256 and DISP-7 gained 15.17%, 15.26%, 15.17% and 23.33%. The Zen 3 instruction build was mixed, at +3.16% loaded and -1.82% held-out TTA32-SC, with +2.72% to +7.63% elsewhere. Both compiler variants passed the full-state suite. The default stays portable. AVX2, BMI1, BMI2, FMA and POPCNT were detected on the host. WPR listed cache and branch PMU sources. This campaign has no measured hardware counter values.

@@ -61,3 +61,7 @@ Eligible circuits can now execute all ordinary and reorder frames through portab
 ## Loaded campaign milestone
 
 The loaded b6d37fc baseline is 10,710.5 median native SPS on the supplied PrimeSieve768 program. It is separate from the idle desktop sample. Each experiment must compare equivalent external clock stimuli, route ordering, completed frames and fault semantics against the immediately previous measured baseline. Circuit-specific compilation should start from provenance of ordered deliveries, including the materialization cost of nested inspection.
+
+## Schedule-local work after deferred metadata
+
+Eligible fixed schedule routes now carry single-arrival records implicitly. A subsequent dirty-group experiment can use that invariant only when entering a region guarantees unchanged dependencies and no skipped stateful evaluation, arrival merge, fault or feedback side effect. Measure actual visited operations and allocations as well as completed ticks. Keep full observation of internal pins and order transitions.
