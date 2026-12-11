@@ -76,3 +76,9 @@ Build the optional profiled scalar plugin using the existing release headless di
 ```
 
 On held-out loaded PrimeSieve768, the ABI v11 profile build reached 33,036.3 SPS versus 26,622.9 portable in the same paired series. The verified build artifacts from this run are in work/dls-campaign-v11-profile. The headless long-run command uses the LoadedSubleq readback mode to check the complete circuit against independently derived PrimeSieve output.
+
+## Complete loaded run and optimized desktop
+
+The current verified optimized desktop player is C:/Users/NTCommander/Documents/Codex/dls-campaign/VisualFix-Optimized/DigitalLogicSimulator.exe, built from isolated Unity commit 12ce87b. It bundles the tested ABI v11 portable PGO DLL. The original VisualFix remains preserved separately. In Unity, RAM-sync and its nested register displayed live DirectIR state. Placing a NAND, wiring it to a root input, driving it, and undoing the connection kept the native backend and visual readback active. Shutdown logged zero renderer disposal warnings.
+
+The profiled standalone engine completed 7,500,000 post-start DLS frames on the original complete SUBLEQ circuit copy with PrimeSieve768 loaded. At frame 7,500,320 it reported 20,833 retired instructions and RAM values 0087, 02F9 and 0001 at 00FA–00FC. These match the independent computation of 135 primes, last prime 761 and success. The sampled hardware PC was 00D1, a fetch address within the terminal instruction at 00CF, whose three words are 00F0, 00F0 and 00CF. The run is a development result and program output cross-check. The 100,000 TPS milestone, full SHA-256 circuit execution and comprehensive independent desktop qualification remain open.

@@ -272,3 +272,11 @@ The reproducible build script used GCC 16.1.0 with the same portable O3, x86-64 
 | DISP-7 | 2,003,787 | 2,310,251 | 17.09% |
 
 The loaded comparison used 40,960 measured native frames per sample, 114 retired instructions and zero managed stepping allocations. The PGO DLL SHA-256 was 3229B0C6478C52BE89BF97CAA4F50B3E3EC65CDF9E444A300216F4C90C997792. Default builds keep the unprofiled portable scalar path.
+
+## Optimized desktop and completed PrimeSieve768
+
+Unity 6000.0.46f1 rebuilt the player from the isolated DirectIR source. The bundled ABI v11 PGO DLL matched the verified SHA-256. The actual player opened RAM-sync and a nested REGISTER-8, displayed live buses and seven-segment readback, and kept running natively while a temporary NAND and input connection were added. The new wire changed with its input and disappeared on undo. Visual readback and native counters continued, with no simulation errors or ComputeBuffer warnings on shutdown. This smoke ran at the fixture's configured speed during the long readback. It was excluded from desktop throughput measurements.
+
+The long loaded PrimeSieve768 run used the same 10-frame master half-period, exact original circuit copy and genuine 223-word image. It verified all 1,024 words at load and 7,500,000 evaluated frames after sending the programmer's R command. Final readback was frame 7,500,320, PC 00D1, and 20,833 retired instructions. RAM 00FA was 0087 (135 primes), 00FB was 02F9 (761), and 00FC was 0001 (success). The stable instruction-level loop begins at 00CF, with fetch words at 00CF–00D1. The terminal result agrees with independently computed trial division and the separate instruction interpreter. This long diagnostic was excluded from TPS measurements.
+
+A structural probe after a verified loaded checkpoint counted 7,821 ordinary replay operations and 18,744 deliveries. Of those, 7,458 operations and 18,330 deliveries were in consecutive pure or delivery-only spans containing only deferred single-driver routes. There were 198 candidate spans, with 6,684 operations in runs of at least eight and a maximum run of 2,212 operations. These are candidates for a dirty-group proof, with dynamic dependency and fault coverage still required.
