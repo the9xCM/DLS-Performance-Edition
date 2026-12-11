@@ -258,3 +258,17 @@ The retained optimization only defers derivable single-arrival records. It deliv
 ## Compiler-only ABI v10 comparison
 
 GCC 16.1 portable PGO trained on separate TTA32-DC, ALU-8 and BuzzTest runs. Its held-out loaded PrimeSieve768 median was 19,001.8 SPS versus 15,878.2 for plain portable (+19.67% median paired). Held-out TTA32-SC, RAM-sync, MEM-256 and DISP-7 gained 15.17%, 15.26%, 15.17% and 23.33%. The Zen 3 instruction build was mixed, at +3.16% loaded and -1.82% held-out TTA32-SC, with +2.72% to +7.63% elsewhere. Both compiler variants passed the full-state suite. The default stays portable. AVX2, BMI1, BMI2, FMA and POPCNT were detected on the host. WPR listed cache and branch PMU sources. This campaign has no measured hardware counter values.
+
+## Retained optional ABI v11 profile build
+
+The reproducible build script used GCC 16.1.0 with the same portable O3, x86-64 and znver3 tuning flags. It generated profiles on TTA32-DC, ALU-8 and BuzzTest with seed 113, then rebuilt the same source with profile use and correction. The held-out matrix used seed 21. PGO passed the standalone full-state development suite and retained all native frame, call, allocation and work counters.
+
+| Held-out workload | Portable median SPS | Portable PGO median SPS | Median paired increase |
+| --- | ---: | ---: | ---: |
+| Loaded PrimeSieve768 | 26,622.9 | 33,036.3 | 24.09% |
+| TTA32-SC | 27,143 | 34,566 | 18.52% |
+| RAM-sync | 5,481 | 6,286 | 14.83% |
+| MEM-256 | 55,122 | 61,889 | 11.47% |
+| DISP-7 | 2,003,787 | 2,310,251 | 17.09% |
+
+The loaded comparison used 40,960 measured native frames per sample, 114 retired instructions and zero managed stepping allocations. The PGO DLL SHA-256 was 3229B0C6478C52BE89BF97CAA4F50B3E3EC65CDF9E444A300216F4C90C997792. Default builds keep the unprofiled portable scalar path.

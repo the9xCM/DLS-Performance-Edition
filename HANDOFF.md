@@ -66,3 +66,13 @@ The selected portable ABI v10 engine removes routine readiness increments and re
 ## Deferred arrival checkpoint
 
 The retained ABI v11 portable scalar runtime reached 27,229.2 SPS in the directly paired loaded run, up from 15,873.5 with ABI v10. It keeps every signal delivery and makes single-driver arrival metadata exact on observation. The independent review covered deferred flags, the reorder handoff, fault prefix, wrap, managed observers and the staged DirectIR per-pin projection. The previous Unity player remains available with ABI v7. The ABI v11 Unity integration requires a fresh player build and readback check. The most recent verified engine results are in TEST_RESULTS.md.
+
+## Portable compiler profile checkpoint
+
+Build the optional profiled scalar plugin using the existing release headless directory and the isolated TTA32-DC training copy. The script uses a fresh output directory and leaves the plain scalar build intact.
+
+```powershell
+& ./scripts/build_native_profile.ps1 -OutputDirectory $freshOutput -HeadlessDirectory $releaseHeadless -Tta32DcCopy $isolatedTta32Dc
+```
+
+On held-out loaded PrimeSieve768, the ABI v11 profile build reached 33,036.3 SPS versus 26,622.9 portable in the same paired series. The verified build artifacts from this run are in work/dls-campaign-v11-profile. The headless long-run command uses the LoadedSubleq readback mode to check the complete circuit against independently derived PrimeSieve output.
