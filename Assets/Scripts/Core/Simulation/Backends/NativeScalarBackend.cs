@@ -23,7 +23,7 @@ namespace DLS.Core.Simulation.Backends
 	internal sealed partial class CompactIrManagedInstance
 	{
 		const int NativeBatchLimit = 99;
-		const int NativeScalarAbiRevision = 6;
+		const int NativeScalarAbiRevision = 7;
 		NativePin[] nativePins;
 		int[] nativeGateByChip;
 		int[] nativeRouteSources;
@@ -161,8 +161,9 @@ namespace DLS.Core.Simulation.Backends
 				IrOpKind op = (IrOpKind)ir.Gates[chip.Gate].Op;
 				if (!SupportsNative(chip, op)) return;
 				if (op == IrOpKind.Buzzer) buzzerCount++;
-				hasMemory |= op is IrOpKind.Key or IrOpKind.Pulse or IrOpKind.Ram8 or IrOpKind.Rom256x16;
-				hasAddressedMemory |= op is IrOpKind.Ram8 or IrOpKind.Rom256x16;
+				bool addressed = op is IrOpKind.Ram8 or IrOpKind.Rom256x16 or IrOpKind.DisplayRgb or IrOpKind.DisplayDot;
+				hasMemory |= addressed || op is IrOpKind.Key or IrOpKind.Pulse;
+				hasAddressedMemory |= addressed;
 			}
 			if (hasMemory)
 				nativeMemory = Array.ConvertAll(ir.Chips, chip => new NativeMemory { Start = chip.MemoryStart, Length = chip.MemoryLength });
@@ -247,6 +248,7 @@ namespace DLS.Core.Simulation.Backends
 			if (op == IrOpKind.Pulse && chip.MemoryLength < 3) return false;
 			if (op == IrOpKind.Ram8 && chip.MemoryLength != 257) return false;
 			if (op == IrOpKind.Rom256x16 && chip.MemoryLength == 0) return false;
+			if ((op is IrOpKind.DisplayRgb or IrOpKind.DisplayDot) && chip.MemoryLength != 513) return false;
 			(int inputs, int outputs) shape = op switch
 			{
 				IrOpKind.Nop => (0, 0),
@@ -256,6 +258,8 @@ namespace DLS.Core.Simulation.Backends
 				IrOpKind.Ram8 => (5, 1),
 				IrOpKind.Rom256x16 => (1, 2),
 				IrOpKind.Buzzer => (2, 0),
+				IrOpKind.DisplayRgb => (8, 3),
+				IrOpKind.DisplayDot => (6, 1),
 				IrOpKind.Nand or IrOpKind.TriStateBuffer or IrOpKind.Merge4To8 => (2, 1),
 				IrOpKind.BusCopy => (1, 1),
 				IrOpKind.Split4To1 => (1, 4),

@@ -35,6 +35,12 @@ if (args.Contains("--native-buzzer"))
 	CheckNativeBuzzerAudioTiming(scalar, library, buzzer);
 	return;
 }
+if (args.Contains("--native-display"))
+{
+	if (!scalar.IsAvailable) throw new Exception("[DEV DIAGNOSTIC] Native scalar ABI/library unavailable.");
+	CheckNativeDisplays(scalar, library, builtins);
+	return;
+}
 if (args.Contains("--native-address-fault"))
 {
 	if (!scalar.IsAvailable) throw new Exception("[DEV DIAGNOSTIC] Native scalar ABI/library unavailable.");
@@ -139,6 +145,7 @@ if (scalar.IsAvailable)
 	CheckReorderFault(scalar, library, rom);
 	CheckNativeBuzzer(scalar, library, buzzer);
 	CheckNativeBuzzerAudioTiming(scalar, library, buzzer);
+	CheckNativeDisplays(scalar, library, builtins);
 }
 
 static void CheckNativeBuzzer(ISimulationBackend scalar, CoreChipLibrary library, ChipDescription buzzer)
@@ -222,6 +229,91 @@ static void CheckNativeBuzzerAudioTiming(ISimulationBackend scalar, CoreChipLibr
 		|| candidate.GetMetrics().NativeSteps != 3)
 		throw new Exception("[DEV DIAGNOSTIC] Timed native Buzzer did not fade after muting.");
 	Console.WriteLine("[DEV DIAGNOSTIC] Timed native Buzzer preserves first-frame silence, audible amplitude and fade to zero.");
+}
+
+static void CheckNativeDisplays(ISimulationBackend scalar, CoreChipLibrary library, ChipDescription[] builtins)
+{
+	foreach (ChipType type in new[] { ChipType.DisplayDot, ChipType.DisplayRGB })
+	{
+		var root = WrapBuiltin(builtins.Single(chip => chip.ChipType == type));
+		using var stock = new StockOracle(root, library, 33, 7);
+		using var candidate = scalar.CreateInstance(root, library, new SimulationOptions { Seed = 33, StepsPerClockTransition = 7 });
+		bool rgb = type == ChipType.DisplayRGB;
+		int succeeded = 0;
+		int faulted = 0;
+
+		Frame("startup invalid read", 513, high: true, refresh: true, fault: true);
+		Frame("clock low after startup fault", 5);
+		Frame("write only", 5, high: true, write: true, pixel: PinState.Make(0x1237, 0x0008));
+		Frame("held high skips refresh", 5, high: true, refresh: true);
+		Frame("back buffer read alias", 261);
+		Frame("rising refresh", 5, high: true, refresh: true);
+		Frame("read clock word", 512, high: true);
+		Frame("clock low before write alias", 256);
+		Frame("write clock word alias", 256, high: true, write: true);
+		Frame("alias allows rising edge while input remains high", 5, high: true, reset: true, refresh: true, write: true, pixel: 1);
+		Frame("clock low before faulted write", 5);
+		Frame("invalid write before refresh", 257, high: true, write: true, refresh: true, fault: true);
+		Frame("clock low after faulted write", 5);
+		Frame("write new back-buffer pixel", 5, high: true, write: true, pixel: 9);
+		Frame("clock low before faulted read", 5);
+		Frame("invalid read after refresh", 513, high: true, refresh: true, fault: true);
+		Frame("read refreshed pixel after fault", 5);
+
+		while (candidate.SimulationFrame < 200)
+		{
+			int frame = candidate.SimulationFrame;
+			Frame("display trace", (uint)(frame % 16), high: frame % 2 == 0, write: true, refresh: frame % 7 == 0, pixel: (uint)frame);
+		}
+		Frame("periodic invalid read", 513, high: true, refresh: true, fault: true);
+		Frame("recovery after periodic reorder fault", 5);
+		for (int step = 0; step < 3; step++) stock.Step();
+		candidate.Step(3);
+		succeeded += 3;
+		DifferentialRun.AssertMatch($"{type} recovery batch", stock.CaptureSnapshot(), candidate.CaptureSnapshot());
+
+		var metrics = candidate.GetMetrics();
+		if (metrics.NativeSteps != succeeded || metrics.NativeBatches != succeeded + faulted)
+			throw new Exception($"[DEV DIAGNOSTIC] {type} display frames and reorder faults must execute natively.");
+		Console.WriteLine($"[DEV DIAGNOSTIC] {type} matches stock through {succeeded} native frames and {faulted} ordered faults.");
+
+		void Frame(string label, uint address, bool high = false, bool reset = false, bool write = false, bool refresh = false, uint pixel = 0, bool fault = false)
+		{
+			Set(0, address);
+			Set(1, pixel);
+			if (rgb)
+			{
+				Set(2, pixel == 0 ? 0u : 10u);
+				Set(3, pixel == 0 ? 0u : 4u);
+			}
+			int control = rgb ? 4 : 2;
+			Set(control, reset ? 1u : 0u);
+			Set(control + 1, write ? 1u : 0u);
+			Set(control + 2, refresh ? 1u : 0u);
+			Set(control + 3, high ? 1u : 0u);
+			if (fault)
+			{
+				Exception expected = Observe(stock.Step);
+				Exception actual = Observe(() => candidate.Step(3));
+				if (expected is not IndexOutOfRangeException || actual?.GetType() != expected.GetType())
+					throw new Exception($"[DEV DIAGNOSTIC] {type} {label} mismatch. Stock {expected}, native {actual}.");
+				faulted++;
+			}
+			else
+			{
+				stock.Step();
+				candidate.Step();
+				succeeded++;
+			}
+			DifferentialRun.AssertMatch($"{type} {label}", stock.CaptureSnapshot(), candidate.CaptureSnapshot());
+		}
+
+		void Set(int pin, uint state)
+		{
+			stock.SetInput(pin, state);
+			candidate.SetRootInput(pin, state);
+		}
+	}
 }
 
 static void CheckReorderFault(ISimulationBackend scalar, CoreChipLibrary library, ChipDescription rom)

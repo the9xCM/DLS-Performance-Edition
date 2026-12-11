@@ -8,7 +8,7 @@
 enum { INPUTS, BUILTIN, OUTPUTS };
 enum { NOP = 0, NAND = 1, CLOCK = 3, TRI_STATE = 4, KEY = 5, PULSE = 6, SPLIT4 = 7, SPLIT8_4 = 8,
        SPLIT8 = 9, MERGE4 = 10, MERGE8 = 11, MERGE4_8 = 12, BUZZER = 13, BUS_COPY = 14,
-       RAM8 = 15, ROM256X16 = 16 };
+       RAM8 = 15, ROM256X16 = 16, DISPLAY_RGB = 17, DISPLAY_DOT = 18 };
 
 typedef struct { int32_t kind, chip, start, count; } scalar_operation;
 typedef struct { int32_t id, parent_id, owner, ready_after; } scalar_pin;
@@ -73,7 +73,7 @@ EXPORT uint32_t dls_scalar_contract(void)
         !__builtin_cpu_supports("popcnt"))
         return 0;
 #endif
-    return ((uint32_t)DLS_IR_ABI_REVISION << 24) | (6u << 16) | (uint32_t)sizeof(scalar_context);
+    return ((uint32_t)DLS_IR_ABI_REVISION << 24) | (7u << 16) | (uint32_t)sizeof(scalar_context);
 }
 
 static inline int random_bool(ir_context *ir)
@@ -196,6 +196,42 @@ static inline int evaluate(scalar_context *ctx, int32_t chip)
         uint32_t value = ir->memory_arena[layout.start + address];
         output[gate.out0] = (value >> 8) & 255u;
         output[gate.out0 + 1] = value & 255u;
+        break;
+    }
+    case DISPLAY_RGB:
+    case DISPLAY_DOT: {
+        enum { pixels = 256, clock_word = pixels * 2 };
+        uint32_t *words = ir->memory_arena + ctx->memory[chip].start;
+        int rgb = gate.op == DISPLAY_RGB;
+        int32_t control = gate.in0 + (rgb ? 4 : 2);
+        uint32_t address = (uint16_t)input[gate.in0];
+        uint32_t high = input[control + 3] & 1u;
+        int rising = high && words[clock_word] == 0;
+        words[clock_word] = high;
+        if (rising) {
+            if (input[control] & 1u) {
+                memset(words + pixels, 0, pixels * sizeof(*words));
+            } else if (input[control + 1] & 1u) {
+                /* Stock indexes the full state array, including the clock word. */
+                uint32_t write_index = pixels + address;
+                if (write_index > clock_word) return 0;
+                uint32_t pixel = (uint16_t)input[gate.in0 + 1];
+                if (rgb) {
+                    pixel |= (uint32_t)(uint16_t)input[gate.in0 + 2] << 4;
+                    pixel |= (uint32_t)(uint16_t)input[gate.in0 + 3] << 8;
+                }
+                words[write_index] = pixel;
+            }
+            if (input[control + 2] & 1u)
+                memcpy(words, words + pixels, pixels * sizeof(*words));
+        }
+        if (address > clock_word) return 0;
+        uint32_t pixel = words[address];
+        if (rgb) {
+            output[gate.out0] = pixel & 15u;
+            output[gate.out0 + 1] = (pixel >> 4) & 15u;
+            output[gate.out0 + 2] = (pixel >> 8) & 15u;
+        } else output[gate.out0] = (uint16_t)pixel;
         break;
     }
     case BUZZER: {
