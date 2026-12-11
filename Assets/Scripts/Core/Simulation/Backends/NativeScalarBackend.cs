@@ -23,12 +23,13 @@ namespace DLS.Core.Simulation.Backends
 	internal sealed partial class CompactIrManagedInstance
 	{
 		const int NativeBatchLimit = 99;
-		const int NativeScalarAbiRevision = 5;
+		const int NativeScalarAbiRevision = 6;
 		NativePin[] nativePins;
 		int[] nativeGateByChip;
 		int[] nativeRouteSources;
 		ScheduledOperation[] nativeSchedule;
 		uint[] nativeSeeds;
+		uint[] nativeBuzzerNotes;
 		NativeMemory[] nativeMemory;
 		NativeChip[] nativeChips;
 		bool managedScheduleStale;
@@ -48,6 +49,7 @@ namespace DLS.Core.Simulation.Backends
 		long NativePayload => nativePins == null ? 0 :
 			(nativePins.LongLength + nativeSchedule.LongLength) * 16
 			+ (nativeGateByChip.LongLength + nativeSeeds.LongLength + nativeRouteSources.LongLength) * sizeof(int)
+			+ (nativeBuzzerNotes?.LongLength ?? 0) * sizeof(uint)
 			+ (nativeMemory?.LongLength ?? 0) * 2 * sizeof(int)
 			+ nativeChips.LongLength * 8 * sizeof(int);
 
@@ -96,6 +98,8 @@ namespace DLS.Core.Simulation.Backends
 			internal int* Children;
 			internal IntPtr Choose;
 			internal long Swaps;
+			internal uint* BuzzerNotes;
+			internal int BuzzerNoteCount;
 		}
 
 		[DllImport("dls_sim_native", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -116,7 +120,7 @@ namespace DLS.Core.Simulation.Backends
 				IrNativeAbi.ValidateManagedX64Layout();
 				if (Marshal.SizeOf<ScheduledOperation>() != 16 || Marshal.SizeOf<NativePin>() != 16
 					|| Marshal.SizeOf<IrPinArrival>() != 16 || Marshal.SizeOf<NativeMemory>() != 8
-					|| Marshal.SizeOf<NativeChip>() != 32 || Marshal.SizeOf<NativeBatch>() != 424
+					|| Marshal.SizeOf<NativeChip>() != 32 || Marshal.SizeOf<NativeBatch>() != 440
 					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.Schedule)).ToInt64() != 296
 					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.FrameSeeds)).ToInt64() != 344
 					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.ScheduleCount)).ToInt64() != 360
@@ -125,9 +129,11 @@ namespace DLS.Core.Simulation.Backends
 					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.Chips)).ToInt64() != 392
 					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.Children)).ToInt64() != 400
 					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.Choose)).ToInt64() != 408
-					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.Swaps)).ToInt64() != 416)
+					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.Swaps)).ToInt64() != 416
+					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.BuzzerNotes)).ToInt64() != 424
+					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.BuzzerNoteCount)).ToInt64() != 432)
 					return false;
-				uint expected = ((uint)IrNativeAbi.Revision << 24) | ((uint)NativeScalarAbiRevision << 16) | 424u;
+				uint expected = ((uint)IrNativeAbi.Revision << 24) | ((uint)NativeScalarAbiRevision << 16) | 440u;
 				return dls_scalar_contract() == expected;
 			}
 			catch (DllNotFoundException) { return false; }
@@ -140,6 +146,7 @@ namespace DLS.Core.Simulation.Backends
 			nativePins = null;
 			nativeGateByChip = null;
 			nativeSeeds = null;
+			nativeBuzzerNotes = null;
 			nativeRouteSources = null;
 			nativeSchedule = null;
 			nativeMemory = null;
@@ -147,11 +154,13 @@ namespace DLS.Core.Simulation.Backends
 			managedScheduleStale = false;
 			hasAddressedMemory = false;
 			bool hasMemory = false;
+			int buzzerCount = 0;
 			foreach (IrChip chip in ir.Chips)
 			{
 				if (chip.Gate < 0) continue;
 				IrOpKind op = (IrOpKind)ir.Gates[chip.Gate].Op;
 				if (!SupportsNative(chip, op)) return;
+				if (op == IrOpKind.Buzzer) buzzerCount++;
 				hasMemory |= op is IrOpKind.Key or IrOpKind.Pulse or IrOpKind.Ram8 or IrOpKind.Rom256x16;
 				hasAddressedMemory |= op is IrOpKind.Ram8 or IrOpKind.Rom256x16;
 			}
@@ -159,6 +168,7 @@ namespace DLS.Core.Simulation.Backends
 				nativeMemory = Array.ConvertAll(ir.Chips, chip => new NativeMemory { Start = chip.MemoryStart, Length = chip.MemoryLength });
 
 			nativeSeeds = new uint[NativeBatchLimit];
+			if (buzzerCount != 0) nativeBuzzerNotes = new uint[buzzerCount];
 			nativeSchedule = new ScheduledOperation[schedule.Length];
 			nativeChips = Array.ConvertAll(ir.Chips, BuildNativeChip);
 			if (orderChoice == null)
@@ -245,6 +255,7 @@ namespace DLS.Core.Simulation.Backends
 				IrOpKind.Pulse => (1, 1),
 				IrOpKind.Ram8 => (5, 1),
 				IrOpKind.Rom256x16 => (1, 2),
+				IrOpKind.Buzzer => (2, 0),
 				IrOpKind.Nand or IrOpKind.TriStateBuffer or IrOpKind.Merge4To8 => (2, 1),
 				IrOpKind.BusCopy => (1, 1),
 				IrOpKind.Split4To1 => (1, 4),
@@ -259,7 +270,8 @@ namespace DLS.Core.Simulation.Backends
 
 		void StepNativeOrManaged(int count)
 		{
-			if (State.EnableAudioTiming || Audio.HasInput || Audio.IsSmoothing)
+			bool hasBuzzer = nativeBuzzerNotes != null;
+			if (!hasBuzzer && (State.EnableAudioTiming || Audio.HasInput || Audio.IsSmoothing))
 			{
 				StepManaged(count);
 				return;
@@ -281,9 +293,9 @@ namespace DLS.Core.Simulation.Backends
 					continue;
 				}
 
-				// An address fault can stop the current frame. Draw only its seed so
-				// an exception leaves the stock RNG at the same point.
-				int batch = hasAddressedMemory ? 1 : Math.Min(count, Math.Min(100 - frame % 100, int.MaxValue - frame));
+				// Memory and pitch faults must leave future frame seeds untouched.
+				// Buzzer also publishes audio once after each successful frame.
+				int batch = hasAddressedMemory || hasBuzzer ? 1 : Math.Min(count, Math.Min(100 - frame % 100, int.MaxValue - frame));
 				RunNative(batch);
 				count -= batch;
 			}
@@ -291,8 +303,10 @@ namespace DLS.Core.Simulation.Backends
 
 		unsafe void RunNative(int steps, bool reorder = false)
 		{
+			if (nativeBuzzerNotes != null) Audio.InitFrame();
 			for (int i = 0; i < steps; i++) nativeSeeds[i] = (uint)State.Rng.Next();
 			fixed (uint* signals = slots, pending = topology.PendingRootInputs, seeds = nativeSeeds, arena = memory)
+			fixed (uint* notes = nativeBuzzerNotes)
 			fixed (NativeMemory* chipMemory = nativeMemory)
 			fixed (NativeChip* chips = nativeChips)
 			fixed (long* keyboardMask = &Keyboard.NativeMask)
@@ -319,7 +333,8 @@ namespace DLS.Core.Simulation.Backends
 					Schedule = ops, ScheduleCount = scheduleLength, Pins = pins, GateByChip = gateIds, Ready = readiness,
 					Arrivals = received, Pure = pure, FrameSeeds = seeds, RouteSources = sources, ChipCount = ir.Chips.Length,
 					EdgeCount = ir.ArrivalTargets.Length, Memory = chipMemory, KeyboardMask = keyboardMask,
-					Chips = chips, Children = childIndices, Choose = orderChoicePointer, ReorderAll = State.NeedsOrderPass ? 1 : 0
+					Chips = chips, Children = childIndices, Choose = orderChoicePointer, ReorderAll = State.NeedsOrderPass ? 1 : 0,
+					BuzzerNotes = notes
 				};
 				int result = reorder ? dls_scalar_reorder(&batch) : dls_scalar_step(&batch);
 				if (reorder) GC.KeepAlive(orderChoice);
@@ -341,6 +356,17 @@ namespace DLS.Core.Simulation.Backends
 				State.GateEvaluations += batch.Ir.GateEvaluations;
 				nativeBatches++;
 				nativeSteps += batch.Ir.RealSteps;
+				if (nativeBuzzerNotes != null)
+				{
+					// Replay even the partial list on a fault. RegisterNote applies the stock
+					// has-input side effect before throwing on an out-of-range pitch.
+					for (int i = 0; i < batch.BuzzerNoteCount; i++)
+					{
+						uint note = notes[i];
+						Audio.RegisterNote((ushort)note, note >> 16);
+					}
+					if (result != -1) State.UpdateAudioState();
+				}
 				if (result == -1) throw new IndexOutOfRangeException();
 			}
 		}

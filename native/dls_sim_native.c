@@ -7,7 +7,7 @@
 
 enum { INPUTS, BUILTIN, OUTPUTS };
 enum { NOP = 0, NAND = 1, CLOCK = 3, TRI_STATE = 4, KEY = 5, PULSE = 6, SPLIT4 = 7, SPLIT8_4 = 8,
-       SPLIT8 = 9, MERGE4 = 10, MERGE8 = 11, MERGE4_8 = 12, BUS_COPY = 14,
+       SPLIT8 = 9, MERGE4 = 10, MERGE8 = 11, MERGE4_8 = 12, BUZZER = 13, BUS_COPY = 14,
        RAM8 = 15, ROM256X16 = 16 };
 
 typedef struct { int32_t kind, chip, start, count; } scalar_operation;
@@ -39,6 +39,8 @@ typedef struct {
     int32_t *children;
     int32_t (*choose)(int32_t count);
     int64_t swaps;
+    uint32_t *buzzer_notes;
+    int32_t buzzer_note_count;
 } scalar_context;
 
 SIZE(scalar_operation, 16);
@@ -46,7 +48,7 @@ SIZE(scalar_pin, 16);
 SIZE(scalar_arrival, 16);
 SIZE(scalar_memory, 8);
 SIZE(scalar_chip, 32);
-SIZE(scalar_context, 424);
+SIZE(scalar_context, 440);
 OFFSET(scalar_context, schedule, 296);
 OFFSET(scalar_context, frame_seeds, 344);
 OFFSET(scalar_context, schedule_count, 360);
@@ -56,6 +58,8 @@ OFFSET(scalar_context, chips, 392);
 OFFSET(scalar_context, children, 400);
 OFFSET(scalar_context, choose, 408);
 OFFSET(scalar_context, swaps, 416);
+OFFSET(scalar_context, buzzer_notes, 424);
+OFFSET(scalar_context, buzzer_note_count, 432);
 
 #ifdef DLS_ZEN3_BUILD
 __attribute__((target("arch=x86-64")))
@@ -69,7 +73,7 @@ EXPORT uint32_t dls_scalar_contract(void)
         !__builtin_cpu_supports("popcnt"))
         return 0;
 #endif
-    return ((uint32_t)DLS_IR_ABI_REVISION << 24) | (5u << 16) | (uint32_t)sizeof(scalar_context);
+    return ((uint32_t)DLS_IR_ABI_REVISION << 24) | (6u << 16) | (uint32_t)sizeof(scalar_context);
 }
 
 static inline int random_bool(ir_context *ir)
@@ -194,6 +198,15 @@ static inline int evaluate(scalar_context *ctx, int32_t chip)
         output[gate.out0 + 1] = value & 255u;
         break;
     }
+    case BUZZER: {
+        uint32_t volume = (uint16_t)input[gate.in0 + 1];
+        if (volume == 0) break;
+        uint32_t pitch = (uint16_t)input[gate.in0];
+        /* Preserve order and include the faulting note for the host replay. */
+        ctx->buzzer_notes[ctx->buzzer_note_count++] = (volume << 16) | pitch;
+        if (pitch >= 256) return 0;
+        break;
+    }
     case TRI_STATE:
         output[gate.out0] = (input[gate.in0 + 1] & 1u) ? input[gate.in0] : DISCONNECTED;
         break;
@@ -316,6 +329,7 @@ EXPORT int32_t dls_scalar_step(scalar_context *ctx)
 {
     ir_context *ir = &ctx->ir;
     if (ir->max_steps < 1 || ir->max_steps > 99 || ir->simulation_frame < 0 ||
+        (ctx->buzzer_notes && ir->max_steps != 1) ||
         ir->simulation_frame % 100 == 0 || ir->max_steps > 100 - ir->simulation_frame % 100 ||
         ir->simulation_frame > INT32_MAX - ir->max_steps ||
         ctx->chip_count < 1 || ctx->edge_count < 0 || ctx->schedule_count < 0 ||

@@ -48,7 +48,8 @@ public sealed class StockOracle : IDisposable
 		{
 			Random.Reset(seed);
 			Simulator.Reset();
-			((Stopwatch)Clock.GetValue(null)).Stop();
+			// Freeze at zero even when a first-frame fault skips the timestamp update.
+			((Stopwatch)Clock.GetValue(null)).Reset();
 			Simulator.needsOrderPass = true;
 			Simulator.canDynamicReorderThisFrame = false;
 			Simulator.stepsPerClockTransition = clockPeriod;

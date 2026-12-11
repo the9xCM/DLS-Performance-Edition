@@ -27,6 +27,14 @@ var backends = new List<ISimulationBackend> { new ReferenceSimulationBackend(), 
 var scalar = new NativeScalarBackend();
 if (scalar.IsAvailable) backends.Add(scalar);
 else if (args.Contains("--require-native")) throw new Exception("[DEV DIAGNOSTIC] Native scalar ABI/library unavailable.");
+ChipDescription buzzer = builtins.Single(chip => chip.ChipType == ChipType.Buzzer);
+if (args.Contains("--native-buzzer"))
+{
+	if (!scalar.IsAvailable) throw new Exception("[DEV DIAGNOSTIC] Native scalar ABI/library unavailable.");
+	CheckNativeBuzzer(scalar, library, buzzer);
+	CheckNativeBuzzerAudioTiming(scalar, library, buzzer);
+	return;
+}
 if (args.Contains("--native-address-fault"))
 {
 	if (!scalar.IsAvailable) throw new Exception("[DEV DIAGNOSTIC] Native scalar ABI/library unavailable.");
@@ -129,6 +137,91 @@ if (scalar.IsAvailable)
 		CheckNativeComponent(scalar, library, WrapBuiltin(builtins.Single(chip => chip.ChipType == type)));
 	CheckAddressFault(scalar, library, builtins.Single(chip => chip.ChipType == ChipType.Rom_256x16));
 	CheckReorderFault(scalar, library, rom);
+	CheckNativeBuzzer(scalar, library, buzzer);
+	CheckNativeBuzzerAudioTiming(scalar, library, buzzer);
+}
+
+static void CheckNativeBuzzer(ISimulationBackend scalar, CoreChipLibrary library, ChipDescription buzzer)
+{
+	var root = WrapBuiltin(buzzer);
+	root.Name = "Three buzzers with shared and distinct pitches";
+	root.InputPins = Enumerable.Range(0, 6)
+		.Select(i => RootPin(1000 + i, i % 2 == 0 ? PinBitCount.Bit8 : PinBitCount.Bit4)).ToArray();
+	root.SubChips = Enumerable.Range(1, 3).Select(id => Child(buzzer.Name, id)).ToArray();
+	root.Wires = root.InputPins.Select((pin, i) => Wire(pin.ID, pin.ID, 1 + i / 2, buzzer.InputPins[i % 2].ID)).ToArray();
+
+	using var stock = new StockOracle(root, library, 41, 7);
+	using var candidate = scalar.CreateInstance(root, library, new SimulationOptions { Seed = 41, StepsPerClockTransition = 7 });
+	SetInputs(0xFFFF0000u, 1, 255, 4, 256, 1);
+	CheckFault("startup buzzer fault");
+
+	for (int frame = 1; frame <= 205; frame++)
+	{
+		SetInputs(0x008000FFu, 0xFFFFu, 255, 10, 256, PinState.AllDisconnectedState);
+		if (frame % 2 == 0) SetInputs(0, 3, 255, 12, 255, 5);
+		stock.Step();
+		candidate.Step();
+		Compare($"buzzer frame {frame}");
+	}
+	var metrics = candidate.GetMetrics();
+	if (metrics.NativeSteps != 205 || metrics.NativeBatches != 206)
+		throw new Exception("[DEV DIAGNOSTIC] Buzzer frames, including reorders, must execute natively.");
+
+	SetInputs(255, 3, 0, 5, 256, 1);
+	CheckFault("ordinary buzzer fault");
+	SetInputs(0, 0, 0, 0, 256, 0);
+	for (int frame = 0; frame < 3; frame++) stock.Step();
+	candidate.Step(3);
+	Compare("buzzer recovery batch");
+	if (candidate.GetMetrics().NativeSteps != 208)
+		throw new Exception("[DEV DIAGNOSTIC] Buzzer recovery frames must execute natively.");
+	Console.WriteLine("[DEV DIAGNOSTIC] Native Buzzer matches stock through mixed notes, reorder frames, invalid pitch faults and recovery.");
+
+	void SetInputs(params uint[] states)
+	{
+		for (int i = 0; i < states.Length; i++)
+		{
+			stock.SetInput(i, states[i]);
+			candidate.SetRootInput(i, states[i]);
+		}
+	}
+
+	void Compare(string label) => DifferentialRun.AssertMatch(label, stock.CaptureSnapshot(), candidate.CaptureSnapshot());
+
+	void CheckFault(string label)
+	{
+		Exception expected = Observe(stock.Step);
+		Exception actual = Observe(() => candidate.Step(3));
+		if (expected is not IndexOutOfRangeException || actual?.GetType() != expected.GetType())
+			throw new Exception($"[DEV DIAGNOSTIC] {label} mismatch. Stock {expected}, native {actual}.");
+		Compare(label);
+	}
+}
+
+static void CheckNativeBuzzerAudioTiming(ISimulationBackend scalar, CoreChipLibrary library, ChipDescription buzzer)
+{
+	using var candidate = scalar.CreateInstance(WrapBuiltin(buzzer), library, new SimulationOptions { Seed = 41, EnableAudio = true });
+	candidate.SetRootInput(0, 19);
+	candidate.SetRootInput(1, 15);
+	candidate.Step();
+	if (candidate.Audio.targetAmplitudesPerFreq[19] != 0)
+		throw new Exception("[DEV DIAGNOSTIC] Buzzer first-frame smoothing delta must be zero.");
+
+	System.Threading.Thread.Sleep(50);
+	candidate.Step();
+	var active = candidate.CaptureSnapshot();
+	if (!active.AudioIsSmoothing || active.AudioRegisteredAmplitudes[19] <= 0
+		|| active.AudioAmplitudes[19] != active.AudioRegisteredAmplitudes[19])
+		throw new Exception("[DEV DIAGNOSTIC] Timed native Buzzer did not reach its registered amplitude.");
+
+	candidate.SetRootInput(1, 0);
+	System.Threading.Thread.Sleep(50);
+	candidate.Step();
+	var silent = candidate.CaptureSnapshot();
+	if (silent.AudioHasInput || silent.AudioIsSmoothing || silent.AudioAmplitudes[19] != 0
+		|| candidate.GetMetrics().NativeSteps != 3)
+		throw new Exception("[DEV DIAGNOSTIC] Timed native Buzzer did not fade after muting.");
+	Console.WriteLine("[DEV DIAGNOSTIC] Timed native Buzzer preserves first-frame silence, audible amplitude and fade to zero.");
 }
 
 static void CheckReorderFault(ISimulationBackend scalar, CoreChipLibrary library, ChipDescription rom)
