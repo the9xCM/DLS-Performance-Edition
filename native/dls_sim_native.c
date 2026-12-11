@@ -131,9 +131,11 @@ static inline void propagate(scalar_context *ctx, int32_t start, int32_t count)
         }
         arrival->frame = ir->simulation_frame;
         arrival->count = arrived + 1;
-        ir->slots[target] = incoming;
         scalar_pin pin = ctx->pins[target];
-        if (incoming != previous) mark(ctx, pin.owner);
+        if (incoming != previous) {
+            ir->slots[target] = incoming;
+            mark(ctx, pin.owner);
+        }
         if (arrival->count == pin.ready_after) ctx->ready[pin.owner]++;
     }
 }

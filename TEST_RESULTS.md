@@ -202,3 +202,21 @@ Native Buzzer ABI v6 and DOT/RGB ABI v7 each built cleanly and passed the standa
 Three paired b6d37fc runs of actual loaded PrimeSieve768 timed 81,920 evaluated frames and 228 retired instructions per sample after 2,000 warm-up frames. Native SPS samples were 10,710.5, 11,003.5 and 10,664.4 (median 10,710.5). Compact managed samples were 5,476.8, 5,487.8 and 5,800.5 (median 5,487.8). This is a 1.95x native-to-managed ratio for that trace. Both allocated zero managed stepping bytes and evaluated 31,706,670 gates. Every native frame used one call. There were zero native fallback frames, skipped frames and logical advances. The no-timing runner checked six full stock/native states for each available program and verified the entire 1,024-word preload.
 
 Program-only instruction research in the separate scratch interpreter found that the supplied SHA256-16 Fast BIN and HEX each reach the stable loop at 0192 after 13,646,345 instructions, and produce AD23218553F8DDD9B9C6839F3788FA389819119269B638497025B6C624420314. PrimeSieve768 reached 00CF after 20,313 instructions with independently checked count 135, last prime 761 and completion status 1. This is separate from execution of those programs in DLS.
+
+## Native propagation work profile and first candidates
+
+A separate counter-instrumented ABI v7 DLL observed 40,960 loaded PrimeSieve768 frames. It recorded 767,754,240 deliveries, 5,908,109 actual signal changes (0.77%), 1,966,080 deliveries after the first arrival of a frame, 680,099,840 readiness increments, 288,890,880 readiness resets, 287,621,120 resets of nonzero state, and 409 reorder frames. There were 317,149,371 flat replay operations, including 7,380,282 without routes and 4,055,100 builtin operations without routes. The evaluator considered 257,474,560 builtins and evaluated 15,853,229. Counter instrumentation is excluded from the throughput table.
+
+Three alternating runs per variant used the identical ABI v7 engine baseline and stimuli. The loaded trace was 40,960 timed frames after 2,000 warm-up frames. Each native sample evaluated and called C for all 40,960 frames, retired 114 instructions, evaluated 15,853,229 gates, and allocated zero managed stepping bytes. There were no fallback, logically advanced or skipped frames. The headless development suite passed for each variant against 14,658 stock snapshots per backend and the directed live-edit, ordering, builtin, audio and fault checks.
+
+| Workload | v7 baseline SPS | Elide unchanged slot store | V8 single-driver counter | V9 single-driver counter plus fixed identity |
+| --- | ---: | ---: | ---: | ---: |
+| Loaded PrimeSieve768 | 11,176 | 11,587 | 11,535 | 11,614 |
+| TTA32-DC | 6,563 | 6,872 | 6,841 | 6,840 |
+| TTA32-SC | 10,937 | 11,282 | 11,306 | 11,459 |
+| RAM-sync | 2,184 | 2,132 | 2,301 | 2,241 |
+| MEM-256 | 20,312 | 20,898 | 21,416 | 20,555 |
+| ALU-8 | 148,507 | 154,478 | 156,962 | 158,610 |
+| DISP-7 | 833,940 | 882,018 | 725,066 | 875,410 |
+
+Eliding unchanged values preserved every ordered delivery, arrival record, readiness event and RNG call. The median paired gains were 3.81% on the loaded CPU and 3.15% to 5.77% on TTA, MEM-256, ALU-8 and DISP-7. RAM-sync was noisy with a +0.45% median paired change despite a lower median across separate samples. The store change was retained. V8 was rejected as delivered after a 12.37% paired median regression on DISP-7. V9 eliminated repeated single-driver identity writes and entered a follow-on comparison against the retained store change.

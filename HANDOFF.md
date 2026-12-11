@@ -54,3 +54,7 @@ The engineering audio lifecycle is at d563247, following independent Buzzer and 
 In actual Unity, BuzzTest used the native backend for every reported completed frame. The output callback reported peak 0.022640, then about 0.013246 after changing pitch. Pause settled to zero while frame 2489 stayed fixed, resume restored the tone, and clearing volume restored zero while frames advanced. Shutdown produced zero ComputeBuffer disposal warnings. The original VisualFix binary and source checkout are retained separately. The full desktop interaction acceptance matrix has remaining rows, including display-memory editing and loaded CPU playback.
 
 Current performance experiments use work/dls-campaign-v7-base (d563247) as their common host and portable DLL baseline. Staged C-only unchanged slot-store elision uses ABI v7. Two isolated route-descriptor prototypes stage comparisons with the same gate evaluations, arrivals and state invariants. Use TEST_RESULTS.md for the measured acceptance decision before publishing one.
+
+## Work-elimination checkpoint
+
+The first retained C change elides only unchanged signal slot stores. It leaves the ABI, ordered deliveries and externally inspectable state intact. Loaded PrimeSieve768 reached 11,587.4 median SPS versus 11,176.0 in the directly paired ABI v7 baseline. See TEST_RESULTS.md for the instrumented profile, representative samples and evidence for rejecting V8.
