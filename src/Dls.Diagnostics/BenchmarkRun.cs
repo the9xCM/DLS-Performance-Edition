@@ -12,7 +12,7 @@ public sealed record BenchmarkResult(
 	long CreateAllocatedBytes, double CompileMs, long EstimatedRetainedBytes,
 	long ProcessWorkingSetBytes, int Gates, int Slots, int Edges, long EvaluatedGates,
 	long SystemRandomCalls, long PcgCalls, long ScheduleSwaps, long NativeSteps, long NativeBatches,
-	long IrCacheHits, long IrCacheMisses, SimulationSnapshot FinalState)
+	long NativeScheduleOperationsElided, long IrCacheHits, long IrCacheMisses, SimulationSnapshot FinalState)
 {
 	public double EvaluatedStepsPerSecond => RealSteps * 1000.0 / ElapsedMs;
 	public long FallbackSteps => Backend == SimulationBackendKind.NativeScalar ? RealSteps - NativeSteps : 0;
@@ -71,7 +71,8 @@ public static class BenchmarkRun
 			final.SlotCount, final.ConsumerEdgeCount, final.GateEvaluations - warm.GateEvaluations,
 			state.RngNextCalls - warmState.RngNextCalls, state.PcgBoolCalls - warmState.PcgBoolCalls,
 			final.RescheduleCount - warm.RescheduleCount, final.NativeSteps - warm.NativeSteps,
-			final.NativeBatches - warm.NativeBatches, final.IrCacheHits, final.IrCacheMisses, state);
+			final.NativeBatches - warm.NativeBatches, final.NativeScheduleOperationsElided - warm.NativeScheduleOperationsElided,
+			final.IrCacheHits, final.IrCacheMisses, state);
 
 		void ApplyInput(uint[] inputs)
 		{

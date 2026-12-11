@@ -438,6 +438,7 @@ namespace DLS.Core.Simulation.Backends
 				BackendKind = BackendKind, TotalSteps = State.TotalSteps, RealSteps = State.TotalSteps,
 				GateEvaluations = State.GateEvaluations, RescheduleCount = State.RescheduleCount,
 				NativeSteps = nativeSteps, NativeBatches = nativeBatches,
+				NativeScheduleOperationsElided = nativeGroupedOperationsAvoided,
 				IrCacheHits = cacheHits, IrCacheMisses = cacheMisses,
 				CompileTimeMs = ir.CompileTimeMs, GateCount = ir.Gates.Length, SlotCount = ir.Pins.Length,
 				ConsumerEdgeCount = ir.ArrivalTargets.Length, MultiDriverMergeCount = multiDriver,
@@ -451,6 +452,7 @@ namespace DLS.Core.Simulation.Backends
 			topology.Reset(newSeed);
 			nativeSteps = 0;
 			nativeBatches = 0;
+			nativeGroupedOperationsAvoided = 0;
 			cacheHits = 0;
 			cacheMisses = 0;
 			layoutValid = false;

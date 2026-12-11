@@ -103,3 +103,9 @@ For a schedule that visits every contributing owner before the end of the frame,
 ## Deferred single-arrival metadata
 
 A fixed schedule determines which pins receive exactly one delivery. Native replay computes that delivery normally, but the final frame index, count of one and source ID can be derived from the route without storing the record every frame. The record is materialized before an order pass, a full snapshot or managed execution. A fault reconstructs the previous final frame and the completed prefix of the faulting frame. Multi-driver arrivals remain eager so PCG draws and transient states are preserved. Unity projects already bound source and owner IDs directly for this case, avoiding a full graph walk for visual sync.
+
+## Dirty fixed-order groups
+
+ABI v12 plans up to 64 contiguous groups of 24 to 128 operations. An eligible group contains only pure builtin evaluations and deliveries with deferred single-arrival metadata. Watches cover every route source and destination plus all builtin input and output slots. Initial compilation, reorder and faults invalidate the groups. Any changed watched slot dirties the group immediately, even if the change occurs after the group was visited, so late arrivals are replayed next frame. A clean group has no dirty builtin, changed input, or destination requiring an overwrite. The readiness and single-arrival plans still derive the same metadata for the elided operations. Fault recovery materializes only the completed ordered prefix. Wrapped epochs and unsafe readiness plans use eager replay.
+
+Eight ordinary frames sample elided operations. Below one eighth of the full schedule, replay temporarily drops the group watch overhead. A reorder or fault invalidates the previous group state and begins another sample. Sampling changes only the execution strategy. It has no effect on simulated state or operation order.

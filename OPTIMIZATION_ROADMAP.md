@@ -65,3 +65,7 @@ The loaded b6d37fc baseline is 10,710.5 median native SPS on the supplied PrimeS
 ## Schedule-local work after deferred metadata
 
 Eligible fixed schedule routes now carry single-arrival records implicitly. A subsequent dirty-group experiment can use that invariant only when entering a region guarantees unchanged dependencies and no skipped stateful evaluation, arrival merge, fault or feedback side effect. Measure actual visited operations and allocations as well as completed ticks. Keep full observation of internal pins and order transitions.
+
+## Dirty traversal and circuit compilation
+
+ABI v12 skips a clean, side-effect-free span of the actual stock schedule while completing the whole frame. Use the retained dirty traversal and its representative timings as the next baseline. Static specialization can target these resolved ordered spans, retaining slot writes and readback at every observable boundary. Continue to compare this technique against conservative straight-line native code and independent scalar versus SIMD lanes using sparse and dense inputs.

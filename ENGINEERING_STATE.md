@@ -53,3 +53,7 @@ The portable scalar backend now executes initial, edit-triggered and periodic re
 ## Unity and complete scalar builtin coverage
 
 The December 11 campaign captures the VisualFix baseline separately from the user's working checkout. Native ABI v7 covers all 30 entries through opcodes, wire topology, or presentation. VCC and GND are absent from the pinned stock source. See BUILTIN_COMPATIBILITY.md for coverage and HANDOFF.md for the paths and build recipe. The actual v7 Unity build verified Buzzer output, pause, resume, and mute through a diagnostic peak in the audio callback. Existing DirectIR readback is retained.
+
+## Dirty schedule checkpoint
+
+Portable scalar native ABI v12 adds dirty groups to fixed-order replay. Both portable and profiled DLLs passed the stock differential suite, and a directed two-seed diagnostic compared 470 snapshots including an actual fault after clean-span elision. The headless metrics now include elided schedule operations alongside evaluated gates, actual native calls and frame counts.

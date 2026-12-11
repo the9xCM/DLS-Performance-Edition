@@ -130,3 +130,7 @@ A captured SUBLEQ native frame delivered 18,744 route arrivals. These include 16
 Verilator's dependency partitioning and static region ordering are a useful way to structure a compilation experiment. DLS regions need an explicit proof for packed floating values, exact arrival positions, ready-state history, faults and inspection state before they can omit work. [Verilator internals](https://github.com/verilator/verilator/blob/master/docs/internals.rst)
 
 Thorium publishes distinct compiler profiles and uses PGO and ThinLTO. DLS can apply the same separation of training workloads and held-out checks, with its own portable and Zen 3 flags. [Thorium](https://thorium.rocks/)
+
+## Fixed-schedule dirty groups
+
+The planner accepts spans containing only pure builtin evaluations and single-arrival routes. Its dependency set includes route sources and destinations and every builtin pin. External input injection and all native signal changes participate in invalidation. No PCG merge, memory, audio, order change or clock computation is in an elidable span. The same order and deferred-arrival metadata apply on export and to a partially faulted frame.

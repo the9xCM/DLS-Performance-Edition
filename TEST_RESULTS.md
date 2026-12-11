@@ -280,3 +280,25 @@ Unity 6000.0.46f1 rebuilt the player from the isolated DirectIR source. The bund
 The long loaded PrimeSieve768 run used the same 10-frame master half-period, exact original circuit copy and genuine 223-word image. It verified all 1,024 words at load and 7,500,000 evaluated frames after sending the programmer's R command. Final readback was frame 7,500,320, PC 00D1, and 20,833 retired instructions. RAM 00FA was 0087 (135 primes), 00FB was 02F9 (761), and 00FC was 0001 (success). The stable instruction-level loop begins at 00CF, with fetch words at 00CF–00D1. The terminal result agrees with independently computed trial division and the separate instruction interpreter. This long diagnostic was excluded from TPS measurements.
 
 A structural probe after a verified loaded checkpoint counted 7,821 ordinary replay operations and 18,744 deliveries. Of those, 7,458 operations and 18,330 deliveries were in consecutive pure or delivery-only spans containing only deferred single-driver routes. There were 198 candidate spans, with 6,684 operations in runs of at least eight and a maximum run of 2,212 operations. These are candidates for a dirty-group proof, with dynamic dependency and fault coverage still required.
+
+## ABI v12 schedule elision and dense guard
+
+The prototype without the guard increased portable loaded PrimeSieve768 from 26,746.1 to 70,884.7 SPS in three 40,960-frame pairs, but its PGO variant lost roughly 15% on dense ALU inputs. The adaptive version switches to ungrouped fixed-order replay if the first eight ordinary frames elide less than one eighth of the whole schedule. Reorders and faults invalidate the watches. This recovered most of the dense cost.
+
+Three held-out paired rounds used the same Ryzen 5 5600, seeds and stimuli. Loaded runs measured 81,920 evaluated frames each.
+
+| Workload | ABI v11 PGO median SPS | Adaptive ABI v12 PGO median SPS | Median paired change |
+| --- | ---: | ---: | ---: |
+| Loaded PrimeSieve768 | 32,608.8 | 81,775.7 | +150.00% |
+| TTA32-DC | 20,634 | 41,068 | +96.71% |
+| TTA32-SC | 34,177 | 138,968 | +306.61% |
+| RAM-sync | 6,427 | 6,521 | +1.46% |
+| MEM-256 | 62,676 | 80,580 | +27.64% |
+| ALU-8 switching | 445,220 | 2,098,845 | +368.98% |
+| ALU-8 dense | 199,160 | 194,535 | −2.58% |
+| DISP-7 | 2,297,542 | 11,151,473 | +378.98% |
+| BuzzTest | 1,390,340 | 1,413,610 | +0.80% |
+
+Each loaded sample ran 81,920 native and evaluated frames in 81,920 calls, retired 228 instructions, evaluated 31,706,670 gates and elided 446,552,786 schedule operations. Timed stepping allocated zero managed bytes. No frames fell back, skipped or logically advanced. In the second TTA32-DC pair, retained backend payload grew from 11,752,679 to 12,319,199 bytes, with process working set of 81,428,480 and 81,133,568 bytes respectively. Compile times for that pair were 25.53 and 26.93 ms. Process working set includes the host and varied between runs. No PMU statistics were collected.
+
+The adaptive build passed the 14,658 full-state stock comparisons per backend, the additional 470 directed two-seed comparisons including a fault after clean-span elision, and the loaded six-checkpoint development trace. The dense ALU-8 development comparison used the managed evaluator and matched full final state. The verified profiled DLL SHA-256 is 7C815D3AD7CDD11CEA85012DF58AB5911B35976274C86607058F4DB52C080A03.

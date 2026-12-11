@@ -23,7 +23,7 @@ namespace DLS.Core.Simulation.Backends
 	internal sealed partial class CompactIrManagedInstance
 	{
 		const int NativeBatchLimit = 99;
-		const int NativeScalarAbiRevision = 11;
+		const int NativeScalarAbiRevision = 12;
 		const int EagerReadyPlan = 1;
 		NativePin[] nativePins;
 		int[] nativeGateByChip;
@@ -41,6 +41,13 @@ namespace DLS.Core.Simulation.Backends
 		int[] nativeReplaySources;
 		int nativePendingArrivals;
 		int nativePendingFrame;
+		ulong[] nativeGroupWatch;
+		NativeGroup[] nativeGroups;
+		ulong nativeGroupDirty;
+		int nativeGroupCount;
+		int nativeGroupSampleFrames;
+		int nativeGroupSampleElided;
+		long nativeGroupedOperationsAvoided;
 		bool managedScheduleStale;
 		[UnmanagedFunctionPointer(CallingConvention.Cdecl)]
 		delegate int OrderChoice(int count);
@@ -60,15 +67,22 @@ namespace DLS.Core.Simulation.Backends
 			+ (nativeGateByChip.LongLength + nativeSeeds.LongLength + nativeRouteSources.LongLength) * sizeof(int)
 			+ (nativeBuzzerNotes?.LongLength ?? 0) * sizeof(uint)
 			+ (nativeMemory?.LongLength ?? 0) * 2 * sizeof(int)
-			+ nativeChips.LongLength * 8 * sizeof(int)
+			+ nativeChips.LongLength * 12 * sizeof(int)
 			+ (nativeReadyFinal.LongLength + nativeReadyCounts.LongLength + nativeReplaySources.LongLength) * sizeof(int)
-			+ nativeReadyEvents.LongLength;
+			+ nativeReadyEvents.LongLength + (nativeGroupWatch.LongLength + nativeGroups.LongLength) * sizeof(ulong);
 
 		[StructLayout(LayoutKind.Sequential)]
 		struct NativeChip
 		{
 			internal int InputStart, InputCount, OutputStart, OutputCount;
 			internal int ChildStart, ChildCount, ConnectedInputs, IsBus;
+			internal int InputSlot, InputSlots, OutputSlot, OutputSlots;
+		}
+
+		[StructLayout(LayoutKind.Sequential)]
+		struct NativeGroup
+		{
+			internal int Start, End;
 		}
 
 		[StructLayout(LayoutKind.Sequential)]
@@ -119,6 +133,13 @@ namespace DLS.Core.Simulation.Backends
 			internal int* ReplaySources;
 			internal int PendingArrivals;
 			internal int PendingFrame;
+			internal ulong* GroupWatch;
+			internal NativeGroup* Groups;
+			internal ulong GroupDirty;
+			internal int GroupCount;
+			internal int GroupSampleFrames;
+			internal long GroupedOperationsAvoided;
+			internal int GroupSampleElided;
 		}
 
 		[DllImport("dls_sim_native", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -139,7 +160,7 @@ namespace DLS.Core.Simulation.Backends
 				IrNativeAbi.ValidateManagedX64Layout();
 				if (Marshal.SizeOf<ScheduledOperation>() != 16 || Marshal.SizeOf<NativePin>() != 16
 					|| Marshal.SizeOf<IrPinArrival>() != 16 || Marshal.SizeOf<NativeMemory>() != 8
-					|| Marshal.SizeOf<NativeChip>() != 32 || Marshal.SizeOf<NativeBatch>() != 488
+					|| Marshal.SizeOf<NativeChip>() != 48 || Marshal.SizeOf<NativeGroup>() != 8 || Marshal.SizeOf<NativeBatch>() != 536
 					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.Schedule)).ToInt64() != 296
 					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.FrameSeeds)).ToInt64() != 344
 					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.ScheduleCount)).ToInt64() != 360
@@ -154,9 +175,11 @@ namespace DLS.Core.Simulation.Backends
 					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.ReadyFinal)).ToInt64() != 440
 					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.ReadyPlan)).ToInt64() != 464
 					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.ReplaySources)).ToInt64() != 472
-					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.PendingFrame)).ToInt64() != 484)
+					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.PendingFrame)).ToInt64() != 484
+					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.GroupWatch)).ToInt64() != 488
+					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.GroupedOperationsAvoided)).ToInt64() != 520)
 					return false;
-				uint expected = ((uint)IrNativeAbi.Revision << 24) | ((uint)NativeScalarAbiRevision << 16) | 488u;
+				uint expected = ((uint)IrNativeAbi.Revision << 24) | ((uint)NativeScalarAbiRevision << 16) | 536u;
 				return dls_scalar_contract() == expected;
 			}
 			catch (DllNotFoundException) { return false; }
@@ -182,6 +205,11 @@ namespace DLS.Core.Simulation.Backends
 			nativeReplaySources = null;
 			nativePendingArrivals = 0;
 			nativePendingFrame = 0;
+			nativeGroupWatch = null;
+			nativeGroups = null;
+			nativeGroupDirty = ulong.MaxValue;
+			nativeGroupCount = 0;
+			nativeGroupSampleFrames = nativeGroupSampleElided = 0;
 			managedScheduleStale = false;
 			hasAddressedMemory = false;
 			bool hasMemory = false;
@@ -207,6 +235,8 @@ namespace DLS.Core.Simulation.Backends
 			nativeReadyCounts = new int[ir.Pins.Length];
 			nativeReadyEvents = new byte[ir.ArrivalTargets.Length];
 			nativeReplaySources = new int[ir.ArrivalTargets.Length];
+			nativeGroups = new NativeGroup[64];
+			nativeGroupWatch = new ulong[ir.Pins.Length];
 			if (orderChoice == null)
 			{
 				orderChoice = count => State.Rng.Next(0, count);
@@ -248,7 +278,9 @@ namespace DLS.Core.Simulation.Backends
 			{
 				InputStart = input.Start, InputCount = input.Count, OutputStart = output.Start, OutputCount = output.Count,
 				ChildStart = chip.ChildStart, ChildCount = chip.ChildCount, ConnectedInputs = chip.ConnectedInputs,
-				IsBus = ChipTypeHelper.IsBusOriginType(chip.Type) ? 1 : 0
+				IsBus = ChipTypeHelper.IsBusOriginType(chip.Type) ? 1 : 0,
+				InputSlot = chip.InputStart, InputSlots = chip.InputCount,
+				OutputSlot = chip.OutputStart, OutputSlots = chip.OutputCount
 			};
 		}
 
@@ -265,6 +297,8 @@ namespace DLS.Core.Simulation.Backends
 			if (nativeSchedule == null) return;
 			nativeReadyPlan = 0;
 			nativeReadyCurrent = 0;
+			nativeGroupCount = 0;
+			nativeGroupSampleFrames = nativeGroupSampleElided = 0;
 			for (int i = 0; i < scheduleLength; i++)
 			{
 				ScheduledOperation op = schedule[i];
@@ -368,6 +402,8 @@ namespace DLS.Core.Simulation.Backends
 			fixed (int* sources = nativeRouteSources, childIndices = children)
 			fixed (int* readyFinal = nativeReadyFinal, readyCounts = nativeReadyCounts, replaySources = nativeReplaySources)
 			fixed (byte* readyEvents = nativeReadyEvents)
+			fixed (NativeGroup* groups = nativeGroups)
+			fixed (ulong* groupWatch = nativeGroupWatch)
 			fixed (IrGateHot* gates = ir.Gates)
 			fixed (ScheduledOperation* ops = nativeSchedule)
 			fixed (NativePin* pins = nativePins)
@@ -393,7 +429,9 @@ namespace DLS.Core.Simulation.Backends
 					BuzzerNotes = notes, ReadyFinal = readyFinal, ReadyCounts = readyCounts, ReadyEvents = readyEvents,
 					ReadyPlan = State.TotalSteps == State.SimulationFrame ? nativeReadyPlan : EagerReadyPlan,
 					ReadyCurrent = nativeReadyCurrent, ReplaySources = replaySources,
-					PendingArrivals = nativePendingArrivals, PendingFrame = nativePendingFrame
+					PendingArrivals = nativePendingArrivals, PendingFrame = nativePendingFrame,
+					GroupWatch = groupWatch, Groups = groups, GroupDirty = nativeGroupDirty, GroupCount = nativeGroupCount,
+					GroupSampleFrames = nativeGroupSampleFrames, GroupSampleElided = nativeGroupSampleElided
 				};
 				int result = reorder ? dls_scalar_reorder(&batch) : dls_scalar_step(&batch);
 				if (reorder) GC.KeepAlive(orderChoice);
@@ -404,6 +442,11 @@ namespace DLS.Core.Simulation.Backends
 				nativeReadyCurrent = batch.ReadyCurrent;
 				nativePendingArrivals = batch.PendingArrivals;
 				nativePendingFrame = batch.PendingFrame;
+				nativeGroupDirty = batch.GroupDirty;
+				nativeGroupCount = batch.GroupCount;
+				nativeGroupSampleFrames = batch.GroupSampleFrames;
+				nativeGroupSampleElided = batch.GroupSampleElided;
+				nativeGroupedOperationsAvoided += batch.GroupedOperationsAvoided;
 				State.CanDynamicReorderThisFrame = reorder && State.SimulationFrame % 100 == 0;
 				State.TotalSteps += batch.Ir.SimulationFrame - State.SimulationFrame;
 				State.SimulationFrame = batch.Ir.SimulationFrame;

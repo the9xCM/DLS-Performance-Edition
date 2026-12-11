@@ -50,6 +50,7 @@ namespace DLS.Core.Simulation
 		public long GateEvaluations;
 		public long NativeSteps;
 		public long NativeBatches;
+		public long NativeScheduleOperationsElided;
 		public long IrCacheHits;
 		public long IrCacheMisses;
 		public long RescheduleCount;

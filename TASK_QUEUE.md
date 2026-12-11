@@ -66,3 +66,9 @@ The pinned upstream simulator remains the oracle. Preserve independent qualifica
 
 1. Keep the fixed-order readiness proof and eager guards intact alongside exact fault and snapshot comparisons.
 2. Use the held-out compiler experiments and the loaded PrimeSieve completion readback as evidence before the next native rollout. There are no mode-specific shortcuts for the supplied circuit.
+
+## Dirty traversal follow-up
+
+1. Start from ABI v12 for further exact route specialization. Use the dense switching and loaded paired runs as separate acceptance workloads.
+2. Examine variable group widths and direct specialized delivery inside active groups. Keep the prior candidate on a representative regression and preserve exact fault-prefix and full inspection diagnostics.
+3. Continue remaining isolated desktop interaction coverage and independent qualification handoff, with full SHA circuit execution and sustained loaded throughput still tracked separately.

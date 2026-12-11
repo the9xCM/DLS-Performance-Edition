@@ -7,6 +7,7 @@
 
 enum { INPUTS, BUILTIN, OUTPUTS };
 enum { READY_UNPLANNED, READY_EAGER, READY_REPLAY };
+enum { GROUP_SAMPLE_FRAMES = 8 };
 enum { NOP = 0, NAND = 1, CLOCK = 3, TRI_STATE = 4, KEY = 5, PULSE = 6, SPLIT4 = 7, SPLIT8_4 = 8,
        SPLIT8 = 9, MERGE4 = 10, MERGE8 = 11, MERGE4_8 = 12, BUZZER = 13, BUS_COPY = 14,
        RAM8 = 15, ROM256X16 = 16, DISPLAY_RGB = 17, DISPLAY_DOT = 18 };
@@ -18,7 +19,9 @@ typedef struct { int32_t start, length; } scalar_memory;
 typedef struct {
     int32_t in_start, in_count, out_start, out_count;
     int32_t child_start, child_count, connected_inputs, is_bus;
+    int32_t in_slot, in_slots, out_slot, out_slots;
 } scalar_chip;
+typedef struct { int32_t start, end; } scalar_group;
 
 typedef struct {
     ir_context ir;
@@ -50,14 +53,22 @@ typedef struct {
     int32_t *replay_sources;
     int32_t pending_arrivals;
     int32_t pending_frame;
+    uint64_t *group_watch;
+    scalar_group *groups;
+    uint64_t group_dirty;
+    int32_t group_count;
+    int32_t group_sample_frames;
+    int64_t grouped_operations_avoided;
+    int32_t group_sample_elided;
 } scalar_context;
 
 SIZE(scalar_operation, 16);
 SIZE(scalar_pin, 16);
 SIZE(scalar_arrival, 16);
 SIZE(scalar_memory, 8);
-SIZE(scalar_chip, 32);
-SIZE(scalar_context, 488);
+SIZE(scalar_chip, 48);
+SIZE(scalar_group, 8);
+SIZE(scalar_context, 536);
 OFFSET(scalar_context, schedule, 296);
 OFFSET(scalar_context, frame_seeds, 344);
 OFFSET(scalar_context, schedule_count, 360);
@@ -72,6 +83,9 @@ OFFSET(scalar_context, ready_final, 440);
 OFFSET(scalar_context, ready_plan, 464);
 OFFSET(scalar_context, replay_sources, 472);
 OFFSET(scalar_context, pending_frame, 484);
+OFFSET(scalar_context, group_watch, 488);
+OFFSET(scalar_context, grouped_operations_avoided, 520);
+OFFSET(scalar_context, group_sample_elided, 528);
 OFFSET(scalar_context, buzzer_note_count, 432);
 
 #ifdef DLS_ZEN3_BUILD
@@ -86,7 +100,7 @@ EXPORT uint32_t dls_scalar_contract(void)
         !__builtin_cpu_supports("popcnt"))
         return 0;
 #endif
-    return ((uint32_t)DLS_IR_ABI_REVISION << 24) | (11u << 16) | (uint32_t)sizeof(scalar_context);
+    return ((uint32_t)DLS_IR_ABI_REVISION << 24) | (12u << 16) | (uint32_t)sizeof(scalar_context);
 }
 
 static inline int random_bool(ir_context *ir)
@@ -121,7 +135,15 @@ static inline int take(scalar_context *ctx, int32_t chip)
     return 1;
 }
 
-static inline void propagate(scalar_context *ctx, int32_t start, int32_t count, int track_ready)
+static inline void emit_slot(scalar_context *ctx, int32_t slot, uint32_t value, int watch_groups)
+{
+    if (!watch_groups || ctx->ir.slots[slot] != value) {
+        ctx->ir.slots[slot] = value;
+        if (watch_groups) ctx->group_dirty |= ctx->group_watch[slot];
+    }
+}
+
+static inline void propagate(scalar_context *ctx, int32_t start, int32_t count, int track_ready, int watch_groups)
 {
     ir_context *ir = &ctx->ir;
     for (int32_t i = start; i < start + count; i++) {
@@ -132,6 +154,7 @@ static inline void propagate(scalar_context *ctx, int32_t start, int32_t count, 
             if (incoming != ir->slots[target]) {
                 ir->slots[target] = incoming;
                 mark(ctx, ctx->pins[target].owner);
+                if (watch_groups) ctx->group_dirty |= ctx->group_watch[target];
             }
             continue;
         }
@@ -156,34 +179,34 @@ static inline void propagate(scalar_context *ctx, int32_t start, int32_t count, 
         if (incoming != previous) {
             ir->slots[target] = incoming;
             mark(ctx, pin.owner);
+            if (watch_groups) ctx->group_dirty |= ctx->group_watch[target];
         }
         if (track_ready && arrival->count == pin.ready_after) ctx->ready[pin.owner]++;
     }
 }
 
 /* A fault leaves the pin, RNG and memory state at the point where stock throws. */
-static inline int evaluate(scalar_context *ctx, int32_t chip)
+static inline int evaluate(scalar_context *ctx, int32_t chip, int watch_groups)
 {
     ir_context *ir = &ctx->ir;
     gate_hot gate = ir->gates[ctx->gate_by_chip[chip]];
     uint32_t *input = ir->slots;
-    uint32_t *output = ir->slots;
     ir->gate_evaluations++;
     switch (gate.op) {
     case NOP: break;
     case NAND:
-        output[gate.out0] = 1u ^ ((input[gate.in0] & input[gate.in0 + 1]) & 1u);
+        emit_slot(ctx, gate.out0, 1u ^ ((input[gate.in0] & input[gate.in0 + 1]) & 1u), watch_groups);
         break;
     case CLOCK:
-        output[gate.out0] = ir->forced_clock_state >= 0 ? ir->forced_clock_state == 1 :
-            ir->steps_per_clock_transition != 0 && ((ir->simulation_frame / ir->steps_per_clock_transition) & 1) == 0;
+        emit_slot(ctx, gate.out0, ir->forced_clock_state >= 0 ? ir->forced_clock_state == 1 :
+            ir->steps_per_clock_transition != 0 && ((ir->simulation_frame / ir->steps_per_clock_transition) & 1) == 0, watch_groups);
         break;
     case KEY: {
         uint16_t key = (uint16_t)ir->memory_arena[ctx->memory[chip].start];
         int bit = key >= 'A' && key <= 'Z' ? key - 'A' :
             key >= '0' && key <= '9' ? key - '0' + 26 : -1;
-        output[gate.out0] = bit >= 0 &&
-            (((uint64_t)__atomic_load_n(ctx->keyboard_mask, __ATOMIC_SEQ_CST) >> bit) & 1u);
+        emit_slot(ctx, gate.out0, bit >= 0 &&
+            (((uint64_t)__atomic_load_n(ctx->keyboard_mask, __ATOMIC_SEQ_CST) >> bit) & 1u), watch_groups);
         break;
     }
     case PULSE: {
@@ -193,8 +216,8 @@ static inline int evaluate(scalar_context *ctx, int32_t chip)
         if (words[1] == 0 && high && words[2] == 0) words[1] = words[0];
         if (words[1] > 0) {
             words[1]--;
-            output[gate.out0] = 1;
-        } else output[gate.out0] = value >> 16 ? DISCONNECTED : 0;
+            emit_slot(ctx, gate.out0, 1, watch_groups);
+        } else emit_slot(ctx, gate.out0, value >> 16 ? DISCONNECTED : 0, watch_groups);
         words[2] = high;
         break;
     }
@@ -209,7 +232,7 @@ static inline int evaluate(scalar_context *ctx, int32_t chip)
         if (address >= 257) return 0;
         if (rising && !(input[gate.in0 + 3] & 1u) && (input[gate.in0 + 2] & 1u))
             words[address] = (uint16_t)input[gate.in0 + 1];
-        output[gate.out0] = (uint16_t)words[address];
+        emit_slot(ctx, gate.out0, (uint16_t)words[address], watch_groups);
         break;
     }
     case ROM256X16: {
@@ -217,8 +240,8 @@ static inline int evaluate(scalar_context *ctx, int32_t chip)
         uint16_t address = (uint16_t)input[gate.in0];
         if (address >= layout.length) return 0;
         uint32_t value = ir->memory_arena[layout.start + address];
-        output[gate.out0] = (value >> 8) & 255u;
-        output[gate.out0 + 1] = value & 255u;
+        emit_slot(ctx, gate.out0, (value >> 8) & 255u, watch_groups);
+        emit_slot(ctx, gate.out0 + 1, value & 255u, watch_groups);
         break;
     }
     case DISPLAY_RGB:
@@ -251,10 +274,10 @@ static inline int evaluate(scalar_context *ctx, int32_t chip)
         if (address > clock_word) return 0;
         uint32_t pixel = words[address];
         if (rgb) {
-            output[gate.out0] = pixel & 15u;
-            output[gate.out0 + 1] = (pixel >> 4) & 15u;
-            output[gate.out0 + 2] = (pixel >> 8) & 15u;
-        } else output[gate.out0] = (uint16_t)pixel;
+            emit_slot(ctx, gate.out0, pixel & 15u, watch_groups);
+            emit_slot(ctx, gate.out0 + 1, (pixel >> 4) & 15u, watch_groups);
+            emit_slot(ctx, gate.out0 + 2, (pixel >> 8) & 15u, watch_groups);
+        } else emit_slot(ctx, gate.out0, (uint16_t)pixel, watch_groups);
         break;
     }
     case BUZZER: {
@@ -267,23 +290,23 @@ static inline int evaluate(scalar_context *ctx, int32_t chip)
         break;
     }
     case TRI_STATE:
-        output[gate.out0] = (input[gate.in0 + 1] & 1u) ? input[gate.in0] : DISCONNECTED;
+        emit_slot(ctx, gate.out0, (input[gate.in0 + 1] & 1u) ? input[gate.in0] : DISCONNECTED, watch_groups);
         break;
     case BUS_COPY:
-        output[gate.out0] = input[gate.in0];
+        emit_slot(ctx, gate.out0, input[gate.in0], watch_groups);
         break;
     case SPLIT4:
     case SPLIT8: {
         int width = gate.op == SPLIT4 ? 4 : 8;
         uint32_t value = input[gate.in0];
         for (int i = 0; i < width; i++)
-            output[gate.out0 + i] = (value >> (width - i - 1)) & SINGLE_BIT;
+            emit_slot(ctx, gate.out0 + i, (value >> (width - i - 1)) & SINGLE_BIT, watch_groups);
         break;
     }
     case SPLIT8_4: {
         uint32_t value = input[gate.in0];
-        output[gate.out0] = (value >> 4) & UINT32_C(0x000f000f);
-        output[gate.out0 + 1] = value & UINT32_C(0x000f000f);
+        emit_slot(ctx, gate.out0, (value >> 4) & UINT32_C(0x000f000f), watch_groups);
+        emit_slot(ctx, gate.out0 + 1, value & UINT32_C(0x000f000f), watch_groups);
         break;
     }
     case MERGE4:
@@ -292,13 +315,13 @@ static inline int evaluate(scalar_context *ctx, int32_t chip)
         uint32_t value = 0;
         for (int i = 0; i < width; i++)
             value |= (input[gate.in0 + i] & SINGLE_BIT) << (width - i - 1);
-        output[gate.out0] = value;
+        emit_slot(ctx, gate.out0, value, watch_groups);
         break;
     }
     case MERGE4_8: {
         uint32_t high = input[gate.in0], low = input[gate.in0 + 1];
-        output[gate.out0] = ((low | (high << 4)) & UINT32_C(0xffff)) |
-            (low & UINT32_C(0x000f0000)) | ((high & UINT32_C(0x000f0000)) << 4);
+        emit_slot(ctx, gate.out0, ((low | (high << 4)) & UINT32_C(0xffff)) |
+            (low & UINT32_C(0x000f0000)) | ((high & UINT32_C(0x000f0000)) << 4), watch_groups);
         break;
     }
     }
@@ -322,7 +345,7 @@ static int32_t choose_child(scalar_context *ctx, const int32_t *children, int32_
 static int visit(scalar_context *ctx, int32_t chip, int reorder_all)
 {
     const scalar_chip *parent = &ctx->chips[chip];
-    propagate(ctx, parent->in_start, parent->in_count, 1);
+    propagate(ctx, parent->in_start, parent->in_count, 1, 0);
     for (int32_t i = parent->child_count - 1; i >= 0; i--) {
         int32_t *children = ctx->children + parent->child_start;
         int32_t next = children[i];
@@ -341,9 +364,9 @@ static int visit(scalar_context *ctx, int32_t chip, int reorder_all)
         }
         if (ctx->gate_by_chip[next] < 0) {
             if (!visit(ctx, next, reorder_all)) return 0;
-        } else if (take(ctx, next) && !evaluate(ctx, next)) return 0;
+        } else if (take(ctx, next) && !evaluate(ctx, next, 0)) return 0;
         const scalar_chip *child = &ctx->chips[next];
-        propagate(ctx, child->out_start, child->out_count, 1);
+        propagate(ctx, child->out_start, child->out_count, 1, 0);
         ctx->ready[next] = 0;
     }
     return 1;
@@ -398,8 +421,49 @@ EXPORT int32_t dls_scalar_reorder(scalar_context *ctx)
         ctx->ready_plan = READY_UNPLANNED;
     }
     ctx->ready_current = complete;
+    ctx->group_dirty = UINT64_MAX;
+    ctx->group_sample_frames = ctx->group_sample_elided = 0;
     ir->real_steps = ir->steps_done = complete;
     return complete ? 1 : -1;
+}
+
+/* A clean group can elide only deliveries with derived metadata and pure gates.
+ * Any ordinary-frame change to a watched slot invalidates its groups. */
+static int group_eligible(scalar_context *ctx, scalar_operation op)
+{
+    if (op.kind == BUILTIN && !ctx->pure[op.chip]) return 0;
+    for (int32_t edge = op.start; edge < op.start + op.count; edge++)
+        if (ctx->replay_sources[edge] >= 0) return 0;
+    return 1;
+}
+
+static void plan_groups(scalar_context *ctx)
+{
+    if (ctx->ir.slot_count != 0)
+        memset(ctx->group_watch, 0, (size_t)ctx->ir.slot_count * sizeof(*ctx->group_watch));
+    ctx->group_dirty = UINT64_MAX;
+    int32_t start = 0;
+    while (start < ctx->schedule_count && ctx->group_count < 64) {
+        int32_t end = start;
+        while (end < ctx->schedule_count && end - start < 128 && group_eligible(ctx, ctx->schedule[end])) end++;
+        if (end - start >= 24) {
+            uint64_t bit = UINT64_C(1) << ctx->group_count;
+            ctx->groups[ctx->group_count++] = (scalar_group){start, end};
+            for (int32_t i = start; i < end; i++) {
+                scalar_operation op = ctx->schedule[i];
+                for (int32_t edge = op.start; edge < op.start + op.count; edge++) {
+                    ctx->group_watch[ctx->route_sources[edge]] |= bit;
+                    ctx->group_watch[ctx->ir.aux_slots[edge]] |= bit;
+                }
+                if (op.kind == BUILTIN) {
+                    const scalar_chip *chip = &ctx->chips[op.chip];
+                    for (int32_t pin = 0; pin < chip->in_slots; pin++) ctx->group_watch[chip->in_slot + pin] |= bit;
+                    for (int32_t pin = 0; pin < chip->out_slots; pin++) ctx->group_watch[chip->out_slot + pin] |= bit;
+                }
+            }
+        }
+        start = end > start ? end : start + 1;
+    }
 }
 
 /* On an ordinary frame, the fixed schedule makes readiness independent of signals.
@@ -407,6 +471,7 @@ EXPORT int32_t dls_scalar_reorder(scalar_context *ctx)
 static void plan_readiness(scalar_context *ctx)
 {
     ctx->ready_plan = READY_EAGER;
+    ctx->group_count = 0;
     for (int32_t chip = 0; chip < ctx->chip_count; chip++) ctx->ready_final[chip] = -1;
     if (ctx->edge_count != 0) memset(ctx->ready_events, 0, (size_t)ctx->edge_count);
     if (ctx->ir.slot_count != 0)
@@ -444,6 +509,7 @@ static void plan_readiness(scalar_context *ctx)
         }
     }
     ctx->ready_plan = READY_REPLAY;
+    plan_groups(ctx);
 }
 
 static void restore_ready_prefix(scalar_context *ctx, int32_t completed)
@@ -460,19 +526,46 @@ static void restore_ready_prefix(scalar_context *ctx, int32_t completed)
         if (op.kind != INPUTS) ctx->ready[op.chip] = 0;
     }
     ctx->ready_current = 0;
+    ctx->group_dirty = UINT64_MAX;
+    ctx->group_sample_frames = ctx->group_sample_elided = 0;
 }
 
-static inline int replay_frame(scalar_context *ctx, int lazy_ready)
+static inline int32_t replay_span(scalar_context *ctx, int32_t start, int32_t end, int lazy_ready, int watch_groups)
 {
-    for (int32_t i = 0; i < ctx->schedule_count; i++) {
+    for (int32_t i = start; i < end; i++) {
         scalar_operation op = ctx->schedule[i];
-        if (op.kind == BUILTIN && take(ctx, op.chip) && !evaluate(ctx, op.chip)) {
-            if (lazy_ready) restore_ready_prefix(ctx, i);
-            return 0;
-        }
-        propagate(ctx, op.start, op.count, !lazy_ready);
+        if (op.kind == BUILTIN && take(ctx, op.chip) && !evaluate(ctx, op.chip, watch_groups)) return i;
+        propagate(ctx, op.start, op.count, !lazy_ready, watch_groups);
         if (!lazy_ready && op.kind != INPUTS) ctx->ready[op.chip] = 0;
     }
+    return -1;
+}
+
+static inline int replay_frame(scalar_context *ctx, int lazy_ready, int watch_groups)
+{
+    int32_t failed;
+    if (watch_groups) {
+        int32_t next = 0;
+        for (int32_t i = 0; i < ctx->group_count; i++) {
+            scalar_group group = ctx->groups[i];
+            failed = replay_span(ctx, next, group.start, 1, 1);
+            if (failed >= 0) goto fault;
+            uint64_t bit = UINT64_C(1) << i;
+            if (ctx->group_dirty & bit) {
+                /* Changes during this execution mark the span for another pass. */
+                ctx->group_dirty &= ~bit;
+                failed = replay_span(ctx, group.start, group.end, 1, 1);
+                if (failed >= 0) goto fault;
+            } else {
+                ctx->grouped_operations_avoided += group.end - group.start;
+            }
+            next = group.end;
+        }
+        failed = replay_span(ctx, next, ctx->schedule_count, 1, 1);
+    } else {
+        failed = replay_span(ctx, 0, ctx->schedule_count, lazy_ready, 0);
+    }
+    if (failed >= 0) goto fault;
     if (lazy_ready && !ctx->ready_current) {
         for (int32_t chip = 0; chip < ctx->chip_count; chip++)
             if (ctx->ready_final[chip] >= 0) ctx->ready[chip] = ctx->ready_final[chip];
@@ -483,6 +576,10 @@ static inline int replay_frame(scalar_context *ctx, int lazy_ready)
         ctx->pending_frame = ctx->ir.simulation_frame;
     }
     return 1;
+
+fault:
+    if (lazy_ready) restore_ready_prefix(ctx, failed);
+    return 0;
 }
 
 /* Buffers and all indexes are owned and validated by the IR host. */
@@ -500,10 +597,22 @@ EXPORT int32_t dls_scalar_step(scalar_context *ctx)
     for (int32_t step = 0; step < ir->max_steps; step++) {
         ir->pcg_state = ctx->frame_seeds[step];
         ir->simulation_frame++;
+        int lazy_ready = ctx->ready_plan == READY_REPLAY;
+        int watch_groups = lazy_ready && ctx->group_count != 0 && ctx->group_sample_frames >= 0;
+        int sampling = watch_groups && ctx->group_sample_frames < GROUP_SAMPLE_FRAMES;
+        int64_t old_elided = ctx->grouped_operations_avoided;
         for (int32_t input = 0; input < ir->root_input_count; input++)
-            ir->slots[ir->root_input_slots[input]] = ir->root_input_shadow[input];
-        int complete = ctx->ready_plan == READY_REPLAY ? replay_frame(ctx, 1) : replay_frame(ctx, 0);
+            emit_slot(ctx, ir->root_input_slots[input], ir->root_input_shadow[input], watch_groups);
+        int complete = lazy_ready ? replay_frame(ctx, 1, watch_groups) : replay_frame(ctx, 0, 0);
         if (!complete) return -1;
+        if (sampling) {
+            ctx->group_sample_elided += (int32_t)(ctx->grouped_operations_avoided - old_elided);
+            /* Cover at least one eighth of the schedule. Otherwise use ungrouped
+             * replay until reorder invalidates every watch and restarts sampling. */
+            if (++ctx->group_sample_frames == GROUP_SAMPLE_FRAMES &&
+                (int64_t)ctx->group_sample_elided * 8 < (int64_t)ctx->schedule_count * GROUP_SAMPLE_FRAMES)
+                ctx->group_sample_frames = -1;
+        }
         ir->steps_done++;
         ir->real_steps++;
     }

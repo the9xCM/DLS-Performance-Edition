@@ -28,6 +28,14 @@ var scalar = new NativeScalarBackend();
 if (scalar.IsAvailable) backends.Add(scalar);
 else if (args.Contains("--require-native")) throw new Exception("[DEV DIAGNOSTIC] Native scalar ABI/library unavailable.");
 ChipDescription buzzer = builtins.Single(chip => chip.ChipType == ChipType.Buzzer);
+ChipDescription rom = builtins.Single(chip => chip.ChipType == ChipType.Rom_256x16);
+ChipDescription nand = builtins.Single(chip => chip.ChipType == ChipType.Nand);
+if (args.Contains("--native-dirty-schedule"))
+{
+	if (!scalar.IsAvailable) throw new Exception("[DEV DIAGNOSTIC] Native scalar ABI/library unavailable.");
+	CheckNativeDirtySchedule(scalar, library, rom, nand);
+	return;
+}
 if (args.Contains("--native-buzzer"))
 {
 	if (!scalar.IsAvailable) throw new Exception("[DEV DIAGNOSTIC] Native scalar ABI/library unavailable.");
@@ -73,7 +81,6 @@ var scenarios = builtins.Select(WrapBuiltin).Append(lowercaseKey).Append(Feedbac
 string projectPath = args.FirstOrDefault(arg => arg != "--require-native")
 	?? Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../TestData/Projects/MainTest"));
 var mainTest = ProjectRepository.LoadFromDirectory(projectPath);
-ChipDescription rom = builtins.Single(c => c.ChipType == ChipType.Rom_256x16);
 var romRoot = WrapBuiltin(rom);
 foreach (ISimulationBackend backend in backends)
 {
@@ -151,6 +158,7 @@ if (scalar.IsAvailable)
 		CheckNativeComponent(scalar, library, WrapBuiltin(builtins.Single(chip => chip.ChipType == type)));
 	CheckAddressFault(scalar, library, builtins.Single(chip => chip.ChipType == ChipType.Rom_256x16));
 	CheckReorderFault(scalar, library, rom);
+	CheckNativeDirtySchedule(scalar, library, rom, nand);
 	CheckNativeBuzzer(scalar, library, buzzer);
 	CheckNativeBuzzerAudioTiming(scalar, library, buzzer);
 	CheckNativeDisplays(scalar, library, builtins);
@@ -440,6 +448,61 @@ static void CheckReorderFault(ISimulationBackend scalar, CoreChipLibrary library
 		native.Step();
 		DifferentialRun.AssertMatch(context + " recovery", stock.CaptureSnapshot(), native.CaptureSnapshot());
 	}
+}
+
+static void CheckNativeDirtySchedule(ISimulationBackend scalar, CoreChipLibrary library, ChipDescription rom, ChipDescription nand)
+{
+	var root = WrapBuiltin(rom);
+	const int driver = 1001;
+	const int first = 2;
+	const int gates = 640;
+	const int independent = 256;
+	int last = first + gates - 1;
+	root.InputPins = root.InputPins.Append(RootPin(driver, PinBitCount.Bit1)).ToArray();
+	root.OutputPins = root.OutputPins.Append(RootPin(2002, PinBitCount.Bit1)).ToArray();
+	var children = Enumerable.Range(first, gates).Select(id => Child(nand.Name, id)).ToList();
+	// Place ROM between ready NANDs so the fault follows at least one clean span.
+	children.Insert(independent - 1, root.SubChips[0]);
+	root.SubChips = children.ToArray();
+	var fanout = Enumerable.Range(first, gates).Select(id => Wire(driver, driver, id, nand.InputPins[1].ID));
+	var independentInputs = Enumerable.Range(first, independent)
+		.Select(id => Wire(driver, driver, id, nand.InputPins[0].ID));
+	var chain = Enumerable.Range(first + independent, gates - independent - 1)
+		.Select(id => Wire(id, nand.OutputPins[0].ID, id + 1, nand.InputPins[0].ID));
+	root.Wires = root.Wires.Concat(fanout).Concat(independentInputs).Concat(chain)
+		.Append(Wire(driver, driver, first + independent, nand.InputPins[0].ID))
+		.Append(Wire(last, nand.OutputPins[0].ID, 2002, 2002)).ToArray();
+
+	long totalElided = 0;
+	bool elidedOnFault = false;
+	foreach (int seed in new[] { 21, -71237 })
+	{
+		using var stock = new StockOracle(root, library, seed, 11);
+		using var native = scalar.CreateInstance(root, library, new SimulationOptions { Seed = seed, StepsPerClockTransition = 11 });
+		for (int frame = 0; frame < 235; frame++)
+		{
+			uint signal = frame >= 105 && frame < 119 ? (uint)(frame % 2) : 0;
+			bool fault = frame == 95;
+			uint address = fault ? 256u : 0u;
+			stock.SetInput(0, address);
+			native.SetRootInput(0, address);
+			stock.SetInput(1, signal);
+			native.SetRootInput(1, signal);
+			long before = native.GetMetrics().NativeScheduleOperationsElided;
+			Type expectedFailure = fault ? typeof(IndexOutOfRangeException) : null;
+			if (Observe(stock.Step)?.GetType() != expectedFailure || Observe(() => native.Step())?.GetType() != expectedFailure)
+				throw new Exception($"[DEV DIAGNOSTIC] Unexpected dirty-schedule fault at frame {frame}.");
+			elidedOnFault |= fault && native.GetMetrics().NativeScheduleOperationsElided > before;
+			DifferentialRun.AssertMatch($"dirty schedule seed {seed}, frame {frame}", stock.CaptureSnapshot(), native.CaptureSnapshot());
+		}
+		var metrics = native.GetMetrics();
+		if (metrics.NativeSteps != 234 || metrics.NativeBatches != 235 || metrics.IdleSkippedSteps != 0)
+			throw new Exception("[DEV DIAGNOSTIC] Dirty scheduling changed completed frame accounting.");
+		totalElided += metrics.NativeScheduleOperationsElided;
+	}
+	if (totalElided == 0 || !elidedOnFault)
+		throw new Exception($"[DEV DIAGNOSTIC] Dirty-schedule coverage incomplete. Elided operations {totalElided:N0}. Elided on fault {elidedOnFault}.");
+	Console.WriteLine($"[DEV DIAGNOSTIC] Dirty schedule matched 470 snapshots over 2 seeds, including a fault after clean-span elision and recovery. Elided operations: {totalElided:N0}.");
 }
 
 static void CheckAddressFault(ISimulationBackend scalar, CoreChipLibrary library, ChipDescription rom)
