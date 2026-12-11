@@ -41,6 +41,14 @@ if (args.Contains("--native-display"))
 	CheckNativeDisplays(scalar, library, builtins);
 	return;
 }
+if (args.Contains("--native-audio-lifecycle"))
+{
+	if (!scalar.IsAvailable) throw new Exception("[DEV DIAGNOSTIC] Native scalar ABI/library unavailable.");
+	CheckSilentNativeAudioTiming(scalar, library, builtins.Single(chip => chip.ChipType == ChipType.Nand));
+	CheckNativeFadingWithoutBuzzer(scalar, library, buzzer);
+	CheckPausedAudioTiming(backends, library, buzzer);
+	return;
+}
 if (args.Contains("--native-address-fault"))
 {
 	if (!scalar.IsAvailable) throw new Exception("[DEV DIAGNOSTIC] Native scalar ABI/library unavailable.");
@@ -146,7 +154,10 @@ if (scalar.IsAvailable)
 	CheckNativeBuzzer(scalar, library, buzzer);
 	CheckNativeBuzzerAudioTiming(scalar, library, buzzer);
 	CheckNativeDisplays(scalar, library, builtins);
+	CheckSilentNativeAudioTiming(scalar, library, builtins.Single(chip => chip.ChipType == ChipType.Nand));
+	CheckNativeFadingWithoutBuzzer(scalar, library, buzzer);
 }
+CheckPausedAudioTiming(backends, library, buzzer);
 
 static void CheckNativeBuzzer(ISimulationBackend scalar, CoreChipLibrary library, ChipDescription buzzer)
 {
@@ -229,6 +240,91 @@ static void CheckNativeBuzzerAudioTiming(ISimulationBackend scalar, CoreChipLibr
 		|| candidate.GetMetrics().NativeSteps != 3)
 		throw new Exception("[DEV DIAGNOSTIC] Timed native Buzzer did not fade after muting.");
 	Console.WriteLine("[DEV DIAGNOSTIC] Timed native Buzzer preserves first-frame silence, audible amplitude and fade to zero.");
+}
+
+static void CheckSilentNativeAudioTiming(ISimulationBackend scalar, CoreChipLibrary library, ChipDescription nand)
+{
+	var root = WrapBuiltin(nand);
+	using var stock = new StockOracle(root, library, 51, 7);
+	using var candidate = scalar.CreateInstance(root, library,
+		new SimulationOptions { Seed = 51, StepsPerClockTransition = 7, EnableAudio = true });
+	stock.SetInput(0, 1);
+	stock.SetInput(1, 0);
+	candidate.SetRootInput(0, 1);
+	candidate.SetRootInput(1, 0);
+	const int steps = 205;
+	for (int frame = 0; frame < steps; frame++) stock.Step();
+	candidate.Step(steps);
+	DifferentialRun.AssertMatch("timed silent native batch", stock.CaptureSnapshot(), candidate.CaptureSnapshot());
+	var metrics = candidate.GetMetrics();
+	if (metrics.NativeSteps != steps || metrics.NativeBatches != 6)
+		throw new Exception("[DEV DIAGNOSTIC] Wall-clock audio timing must preserve silent native batching and reorders.");
+	Console.WriteLine("[DEV DIAGNOSTIC] A silent circuit with audio timing enabled matches stock across 205 native frames in six calls.");
+}
+
+static void CheckNativeFadingWithoutBuzzer(ISimulationBackend scalar, CoreChipLibrary library, ChipDescription buzzer)
+{
+	var root = WrapBuiltin(buzzer);
+	using var candidate = scalar.CreateInstance(root, library, new SimulationOptions { Seed = 51 });
+	candidate.SetRootInput(0, 19);
+	candidate.SetRootInput(1, 15);
+	candidate.Step();
+	// Seed the fade, then leave its clock frozen so it remains active after the topology edit.
+	candidate.Audio.NotifyAllNotesRegistered(1.0);
+	double amplitude = candidate.Audio.targetAmplitudesPerFreq[19];
+	foreach (var wire in root.Wires)
+		candidate.ApplyModification(new SimModificationRequest
+		{
+			Kind = SimModificationKind.RemoveConnection, SourcePin = wire.SourcePinAddress, TargetPin = wire.TargetPinAddress
+		});
+	candidate.ApplyModification(new SimModificationRequest { Kind = SimModificationKind.RemoveSubChip, SubChipId = 1 });
+	candidate.Step(3);
+	var actual = candidate.CaptureSnapshot();
+	var metrics = candidate.GetMetrics();
+	if (amplitude <= 0 || actual.AudioHasInput || !actual.AudioIsSmoothing || actual.AudioAmplitudes[19] != amplitude
+		|| metrics.GateCount != 0 || metrics.NativeSteps != 4 || metrics.NativeBatches != 4)
+		throw new Exception("[DEV DIAGNOSTIC] Active fade after Buzzer removal must retain native frame boundaries.");
+	Console.WriteLine("[DEV DIAGNOSTIC] Audio fade state keeps frame-sized native calls after the last Buzzer is removed.");
+}
+
+static void CheckPausedAudioTiming(IEnumerable<ISimulationBackend> backends, CoreChipLibrary library, ChipDescription buzzer)
+{
+	foreach (ISimulationBackend backend in backends)
+	{
+		using var candidate = backend.CreateInstance(WrapBuiltin(buzzer), library, new SimulationOptions { Seed = 51, EnableAudio = true });
+		candidate.SetRootInput(0, 19);
+		candidate.SetRootInput(1, 15);
+		candidate.Step();
+		System.Threading.Thread.Sleep(50);
+		candidate.Step();
+		double amplitude = candidate.Audio.targetAmplitudesPerFreq[19];
+		if (amplitude <= 0)
+			throw new Exception($"[DEV DIAGNOSTIC] {backend.Kind} did not reach an audible amplitude.");
+
+		candidate.SetRootInput(0, 256);
+		System.Threading.Thread.Sleep(50);
+		if (Observe(() => candidate.Step()) is not IndexOutOfRangeException
+			|| candidate.Audio.targetAmplitudesPerFreq[19] != amplitude)
+			throw new Exception($"[DEV DIAGNOSTIC] {backend.Kind} smoothed audio after a fault.");
+		candidate.SetRootInput(0, 19);
+		var stopping = candidate.CaptureSnapshot();
+		var beforePause = candidate.GetMetrics();
+		System.Threading.Thread.Sleep(50);
+		candidate.UpdateAudioWhilePaused();
+		var paused = candidate.CaptureSnapshot();
+		var afterPause = candidate.GetMetrics();
+		if (paused.AudioHasInput || paused.AudioIsSmoothing || paused.AudioAmplitudes[19] != 0
+			|| paused.AudioRegisteredAmplitudes[19] != 0 || paused.SimulationFrame != stopping.SimulationFrame
+			|| paused.RngNextCalls != stopping.RngNextCalls || paused.PcgState != stopping.PcgState
+			|| afterPause.NativeBatches != beforePause.NativeBatches)
+			throw new Exception($"[DEV DIAGNOSTIC] {backend.Kind} pause must fade audio without advancing the circuit.");
+
+		System.Threading.Thread.Sleep(50);
+		candidate.Step();
+		if (candidate.Audio.targetAmplitudesPerFreq[19] != amplitude)
+			throw new Exception($"[DEV DIAGNOSTIC] {backend.Kind} did not restore sound on resume.");
+		Console.WriteLine($"[DEV DIAGNOSTIC] {backend.Kind} preserves faulted audio, fades while paused, and restores a held note on resume.");
+	}
 }
 
 static void CheckNativeDisplays(ISimulationBackend scalar, CoreChipLibrary library, ChipDescription[] builtins)

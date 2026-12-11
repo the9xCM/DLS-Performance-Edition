@@ -89,6 +89,12 @@ namespace DLS.Core.Simulation.Backends
 			StepManaged(count);
 		}
 
+		public void UpdateAudioWhilePaused()
+		{
+			if (disposed) throw new ObjectDisposedException(nameof(CompactIrManagedInstance));
+			State.UpdateInPausedState();
+		}
+
 		void StepManaged(int count)
 		{
 			if (managedScheduleStale) RebuildSchedule();

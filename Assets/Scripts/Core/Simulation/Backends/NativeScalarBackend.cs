@@ -275,12 +275,6 @@ namespace DLS.Core.Simulation.Backends
 		void StepNativeOrManaged(int count)
 		{
 			bool hasBuzzer = nativeBuzzerNotes != null;
-			if (!hasBuzzer && (State.EnableAudioTiming || Audio.HasInput || Audio.IsSmoothing))
-			{
-				StepManaged(count);
-				return;
-			}
-
 			while (count > 0)
 			{
 				int frame = State.SimulationFrame;
@@ -290,24 +284,25 @@ namespace DLS.Core.Simulation.Backends
 					count--;
 					continue;
 				}
+				bool audioFrame = hasBuzzer || Audio.HasInput || Audio.IsSmoothing;
 				if (State.NeedsOrderPass || frame % 100 == 0)
 				{
-					RunNative(1, reorder: true);
+					RunNative(1, audioFrame, reorder: true);
 					count--;
 					continue;
 				}
 
 				// Memory and pitch faults must leave future frame seeds untouched.
-				// Buzzer also publishes audio once after each successful frame.
-				int batch = hasAddressedMemory || hasBuzzer ? 1 : Math.Min(count, Math.Min(100 - frame % 100, int.MaxValue - frame));
-				RunNative(batch);
+				// Audible state must be updated after each successful frame.
+				int batch = hasAddressedMemory || audioFrame ? 1 : Math.Min(count, Math.Min(100 - frame % 100, int.MaxValue - frame));
+				RunNative(batch, audioFrame);
 				count -= batch;
 			}
 		}
 
-		unsafe void RunNative(int steps, bool reorder = false)
+		unsafe void RunNative(int steps, bool audioFrame, bool reorder = false)
 		{
-			if (nativeBuzzerNotes != null) Audio.InitFrame();
+			if (audioFrame) Audio.InitFrame();
 			for (int i = 0; i < steps; i++) nativeSeeds[i] = (uint)State.Rng.Next();
 			fixed (uint* signals = slots, pending = topology.PendingRootInputs, seeds = nativeSeeds, arena = memory)
 			fixed (uint* notes = nativeBuzzerNotes)
@@ -369,9 +364,10 @@ namespace DLS.Core.Simulation.Backends
 						uint note = notes[i];
 						Audio.RegisterNote((ushort)note, note >> 16);
 					}
-					if (result != -1) State.UpdateAudioState();
 				}
 				if (result == -1) throw new IndexOutOfRangeException();
+				// With no active audio, only the final timestamp of a successful batch is observable.
+				if (audioFrame || State.EnableAudioTiming) State.UpdateAudioState();
 			}
 		}
 	}

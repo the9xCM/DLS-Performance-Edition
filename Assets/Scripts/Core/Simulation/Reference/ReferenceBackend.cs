@@ -110,6 +110,8 @@ namespace DLS.Core.Simulation.Reference
 			}
 		}
 
+		public void UpdateAudioWhilePaused() => _simulator.UpdateInPausedState();
+
 		public BatchStepResult StepBatch(int maxSteps)
 		{
 			Step(maxSteps);

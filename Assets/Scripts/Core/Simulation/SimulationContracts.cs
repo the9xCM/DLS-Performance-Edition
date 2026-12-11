@@ -197,6 +197,8 @@ namespace DLS.Core.Simulation
 
 		void Step(int count = 1);
 		BatchStepResult StepBatch(int maxSteps);
+		/// <summary>Updates audio fade and timing without advancing the circuit.</summary>
+		void UpdateAudioWhilePaused();
 		void ApplyModification(in SimModificationRequest modification);
 
 		bool TryReadSubChipInternalState(int subChipId, out uint[] copy);
