@@ -58,3 +58,7 @@ Current performance experiments use work/dls-campaign-v7-base (d563247) as their
 ## Work-elimination checkpoint
 
 The first retained C change elides only unchanged signal slot stores. It leaves the ABI, ordered deliveries and externally inspectable state intact. Loaded PrimeSieve768 reached 11,587.4 median SPS versus 11,176.0 in the directly paired ABI v7 baseline. See TEST_RESULTS.md for the instrumented profile, representative samples and evidence for rejecting V8.
+
+## Readiness replay checkpoint
+
+The selected portable ABI v10 engine removes routine readiness increments and resets from eligible fixed schedules. Reorder frames perform eager stock readiness. On a fault, the kernel replays only the completed readiness prefix and synchronizes it before throwing. It uses eager processing if a non-reset owner can carry increments across frames or the frame counter has wrapped. The readiness A/B increased loaded PrimeSieve768 from 11,511.0 to 15,963.0 median SPS (+38.93% median paired change) with zero fallback, skips, and stepping allocations. Single-driver tag/identity variants and the direct L0 dirty check remain experimental. See TEST_RESULTS.md for evidence and BUILD instructions above for the separate desktop workspace.

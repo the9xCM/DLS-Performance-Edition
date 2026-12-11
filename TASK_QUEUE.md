@@ -61,3 +61,8 @@ The pinned upstream simulator remains the oracle. Preserve independent qualifica
 1. Retain the independently verified Buzzer and display increments and the tested Unity checkpoint. Run remaining desktop interaction diagnostics on copies, including live display-memory edits and loaded playback.
 2. Measure exact route optimizations on the ABI v7 baseline. Retain only changes with complete full-state parity and representative throughput evidence.
 3. Continue loaded completion and verify program output against independently derived values. Preserve the stock oracle and qualification policy.
+
+## Readiness checkpoint follow-up
+
+1. Keep the fixed-order readiness proof and eager guards intact alongside exact fault and snapshot comparisons.
+2. Use the held-out compiler experiments and the loaded PrimeSieve completion readback as evidence before the next native rollout. There are no mode-specific shortcuts for the supplied circuit.

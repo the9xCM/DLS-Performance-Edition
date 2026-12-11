@@ -6,6 +6,7 @@
 #define SINGLE_BIT UINT32_C(0x00010001)
 
 enum { INPUTS, BUILTIN, OUTPUTS };
+enum { READY_UNPLANNED, READY_EAGER, READY_REPLAY };
 enum { NOP = 0, NAND = 1, CLOCK = 3, TRI_STATE = 4, KEY = 5, PULSE = 6, SPLIT4 = 7, SPLIT8_4 = 8,
        SPLIT8 = 9, MERGE4 = 10, MERGE8 = 11, MERGE4_8 = 12, BUZZER = 13, BUS_COPY = 14,
        RAM8 = 15, ROM256X16 = 16, DISPLAY_RGB = 17, DISPLAY_DOT = 18 };
@@ -41,6 +42,11 @@ typedef struct {
     int64_t swaps;
     uint32_t *buzzer_notes;
     int32_t buzzer_note_count;
+    int32_t *ready_final;
+    int32_t *ready_counts;
+    uint8_t *ready_events;
+    int32_t ready_plan;
+    int32_t ready_current;
 } scalar_context;
 
 SIZE(scalar_operation, 16);
@@ -48,7 +54,7 @@ SIZE(scalar_pin, 16);
 SIZE(scalar_arrival, 16);
 SIZE(scalar_memory, 8);
 SIZE(scalar_chip, 32);
-SIZE(scalar_context, 440);
+SIZE(scalar_context, 472);
 OFFSET(scalar_context, schedule, 296);
 OFFSET(scalar_context, frame_seeds, 344);
 OFFSET(scalar_context, schedule_count, 360);
@@ -59,6 +65,8 @@ OFFSET(scalar_context, children, 400);
 OFFSET(scalar_context, choose, 408);
 OFFSET(scalar_context, swaps, 416);
 OFFSET(scalar_context, buzzer_notes, 424);
+OFFSET(scalar_context, ready_final, 440);
+OFFSET(scalar_context, ready_plan, 464);
 OFFSET(scalar_context, buzzer_note_count, 432);
 
 #ifdef DLS_ZEN3_BUILD
@@ -73,7 +81,7 @@ EXPORT uint32_t dls_scalar_contract(void)
         !__builtin_cpu_supports("popcnt"))
         return 0;
 #endif
-    return ((uint32_t)DLS_IR_ABI_REVISION << 24) | (7u << 16) | (uint32_t)sizeof(scalar_context);
+    return ((uint32_t)DLS_IR_ABI_REVISION << 24) | (10u << 16) | (uint32_t)sizeof(scalar_context);
 }
 
 static inline int random_bool(ir_context *ir)
@@ -108,7 +116,7 @@ static inline int take(scalar_context *ctx, int32_t chip)
     return 1;
 }
 
-static inline void propagate(scalar_context *ctx, int32_t start, int32_t count)
+static inline void propagate(scalar_context *ctx, int32_t start, int32_t count, int track_ready)
 {
     ir_context *ir = &ctx->ir;
     for (int32_t i = start; i < start + count; i++) {
@@ -136,7 +144,7 @@ static inline void propagate(scalar_context *ctx, int32_t start, int32_t count)
             ir->slots[target] = incoming;
             mark(ctx, pin.owner);
         }
-        if (arrival->count == pin.ready_after) ctx->ready[pin.owner]++;
+        if (track_ready && arrival->count == pin.ready_after) ctx->ready[pin.owner]++;
     }
 }
 
@@ -301,7 +309,7 @@ static int32_t choose_child(scalar_context *ctx, const int32_t *children, int32_
 static int visit(scalar_context *ctx, int32_t chip, int reorder_all)
 {
     const scalar_chip *parent = &ctx->chips[chip];
-    propagate(ctx, parent->in_start, parent->in_count);
+    propagate(ctx, parent->in_start, parent->in_count, 1);
     for (int32_t i = parent->child_count - 1; i >= 0; i--) {
         int32_t *children = ctx->children + parent->child_start;
         int32_t next = children[i];
@@ -322,7 +330,7 @@ static int visit(scalar_context *ctx, int32_t chip, int reorder_all)
             if (!visit(ctx, next, reorder_all)) return 0;
         } else if (take(ctx, next) && !evaluate(ctx, next)) return 0;
         const scalar_chip *child = &ctx->chips[next];
-        propagate(ctx, child->out_start, child->out_count);
+        propagate(ctx, child->out_start, child->out_count, 1);
         ctx->ready[next] = 0;
     }
     return 1;
@@ -357,9 +365,70 @@ EXPORT int32_t dls_scalar_reorder(scalar_context *ctx)
     if (ctx->reorder_all || ctx->swaps != 0) {
         ctx->schedule_count = 0;
         append_schedule(ctx, 0, &ctx->schedule_count);
+        ctx->ready_plan = READY_UNPLANNED;
     }
+    ctx->ready_current = complete;
     ir->real_steps = ir->steps_done = complete;
     return complete ? 1 : -1;
+}
+
+/* On an ordinary frame, the fixed schedule makes readiness independent of signals.
+ * Keep eager handling if a non-reset owner can accumulate readiness across frames. */
+static void plan_readiness(scalar_context *ctx)
+{
+    ctx->ready_plan = READY_EAGER;
+    for (int32_t chip = 0; chip < ctx->chip_count; chip++) ctx->ready_final[chip] = -1;
+    if (ctx->edge_count != 0) memset(ctx->ready_events, 0, (size_t)ctx->edge_count);
+    if (ctx->ir.slot_count != 0)
+        memset(ctx->ready_counts, 0, (size_t)ctx->ir.slot_count * sizeof(*ctx->ready_counts));
+    for (int32_t i = 0; i < ctx->schedule_count; i++) {
+        scalar_operation op = ctx->schedule[i];
+        if (op.kind != INPUTS) ctx->ready_final[op.chip] = 0;
+    }
+    for (int32_t i = 0; i < ctx->schedule_count; i++) {
+        scalar_operation op = ctx->schedule[i];
+        for (int32_t edge = op.start; edge < op.start + op.count; edge++) {
+            int32_t target = ctx->ir.aux_slots[edge];
+            scalar_pin pin = ctx->pins[target];
+            if (pin.ready_after <= 0 || ++ctx->ready_counts[target] != pin.ready_after) continue;
+            if (ctx->ready_final[pin.owner] < 0) return;
+            ctx->ready_events[edge] = 1;
+            ctx->ready_final[pin.owner]++;
+        }
+        if (op.kind != INPUTS) ctx->ready_final[op.chip] = 0;
+    }
+    ctx->ready_plan = READY_REPLAY;
+}
+
+static void restore_ready_prefix(scalar_context *ctx, int32_t completed)
+{
+    for (int32_t i = 0; i < completed; i++) {
+        scalar_operation op = ctx->schedule[i];
+        for (int32_t edge = op.start; edge < op.start + op.count; edge++)
+            if (ctx->ready_events[edge])
+                ctx->ready[ctx->pins[ctx->ir.aux_slots[edge]].owner]++;
+        if (op.kind != INPUTS) ctx->ready[op.chip] = 0;
+    }
+    ctx->ready_current = 0;
+}
+
+static inline int replay_frame(scalar_context *ctx, int lazy_ready)
+{
+    for (int32_t i = 0; i < ctx->schedule_count; i++) {
+        scalar_operation op = ctx->schedule[i];
+        if (op.kind == BUILTIN && take(ctx, op.chip) && !evaluate(ctx, op.chip)) {
+            if (lazy_ready) restore_ready_prefix(ctx, i);
+            return 0;
+        }
+        propagate(ctx, op.start, op.count, !lazy_ready);
+        if (!lazy_ready && op.kind != INPUTS) ctx->ready[op.chip] = 0;
+    }
+    if (lazy_ready && !ctx->ready_current) {
+        for (int32_t chip = 0; chip < ctx->chip_count; chip++)
+            if (ctx->ready_final[chip] >= 0) ctx->ready[chip] = ctx->ready_final[chip];
+        ctx->ready_current = 1;
+    }
+    return 1;
 }
 
 /* Buffers and all indexes are owned and validated by the IR host. */
@@ -373,17 +442,14 @@ EXPORT int32_t dls_scalar_step(scalar_context *ctx)
         ctx->chip_count < 1 || ctx->edge_count < 0 || ctx->schedule_count < 0 ||
         ctx->schedule_count > (int64_t)ctx->chip_count * 2)
         return 0;
+    if (ctx->ready_plan == READY_UNPLANNED) plan_readiness(ctx);
     for (int32_t step = 0; step < ir->max_steps; step++) {
         ir->pcg_state = ctx->frame_seeds[step];
         ir->simulation_frame++;
         for (int32_t input = 0; input < ir->root_input_count; input++)
             ir->slots[ir->root_input_slots[input]] = ir->root_input_shadow[input];
-        for (int32_t i = 0; i < ctx->schedule_count; i++) {
-            scalar_operation op = ctx->schedule[i];
-            if (op.kind == BUILTIN && take(ctx, op.chip) && !evaluate(ctx, op.chip)) return -1;
-            propagate(ctx, op.start, op.count);
-            if (op.kind != INPUTS) ctx->ready[op.chip] = 0;
-        }
+        int complete = ctx->ready_plan == READY_REPLAY ? replay_frame(ctx, 1) : replay_frame(ctx, 0);
+        if (!complete) return -1;
         ir->steps_done++;
         ir->real_steps++;
     }

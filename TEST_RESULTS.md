@@ -220,3 +220,19 @@ Three alternating runs per variant used the identical ABI v7 engine baseline and
 | DISP-7 | 833,940 | 882,018 | 725,066 | 875,410 |
 
 Eliding unchanged values preserved every ordered delivery, arrival record, readiness event and RNG call. The median paired gains were 3.81% on the loaded CPU and 3.15% to 5.77% on TTA, MEM-256, ALU-8 and DISP-7. RAM-sync was noisy with a +0.45% median paired change despite a lower median across separate samples. The store change was retained. V8 was rejected as delivered after a 12.37% paired median regression on DISP-7. V9 eliminated repeated single-driver identity writes and entered a follow-on comparison against the retained store change.
+
+## Fixed-order readiness replay
+
+The portable ABI v10 readiness candidate and the ABI v7 direct L0 dirty candidate both compiled and passed full-state stock parity (14,658 per backend), the existing timed audio diagnostics, and address-fault and topology-edit checks. The timing matrix below uses three alternating batches per workload and the same untimed setup and inputs as the previous series. All timed calls used the native evaluator with zero fallback, skipped or logically advanced frames, and zero managed stepping allocations. The loaded runs evaluated all 40,960 frames in 40,960 native calls, retired 114 instructions and evaluated 15,853,229 gates. The six full stock/native checkpoints also matched on the loaded readiness candidate.
+
+| Workload | Retained unchanged-store SPS | V9 identity SPS | V10 readiness replay SPS | Direct L0 dirty check SPS |
+| --- | ---: | ---: | ---: | ---: |
+| Loaded PrimeSieve768 | 11,511 | 11,538 | 15,963 | 11,621 |
+| TTA32-DC | 6,876 | 6,885 | 9,416 | 6,843 |
+| TTA32-SC | 11,307 | 11,463 | 15,252 | 11,292 |
+| RAM-sync | 2,279 | 2,196 | 2,958 | 2,297 |
+| MEM-256 | 20,828 | 21,313 | 27,130 | 21,313 |
+| ALU-8 | 153,025 | 156,296 | 210,765 | 154,361 |
+| DISP-7 | 877,876 | 878,840 | 1,143,951 | 874,291 |
+
+Readiness replay was retained. Its median paired gains were 38.93% loaded, 36.94% TTA32-DC, 34.29% TTA32-SC, and 29.23% to 36.54% across the remaining workloads. V9 was rejected after inconsistent position in the follow-on comparison, including a -2.92% paired RAM-sync result. The direct dirty-word path was also left out. At +0.96% loaded, its gains were small and the TTA and DISP cases mixed. It preserved the bitmap invariant and can be revisited only on stronger evidence.
