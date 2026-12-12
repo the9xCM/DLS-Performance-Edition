@@ -302,3 +302,19 @@ Three held-out paired rounds used the same Ryzen 5 5600, seeds and stimuli. Load
 Each loaded sample ran 81,920 native and evaluated frames in 81,920 calls, retired 228 instructions, evaluated 31,706,670 gates and elided 446,552,786 schedule operations. Timed stepping allocated zero managed bytes. No frames fell back, skipped or logically advanced. In the second TTA32-DC pair, retained backend payload grew from 11,752,679 to 12,319,199 bytes, with process working set of 81,428,480 and 81,133,568 bytes respectively. Compile times for that pair were 25.53 and 26.93 ms. Process working set includes the host and varied between runs. No PMU statistics were collected.
 
 The adaptive build passed the 14,658 full-state stock comparisons per backend, the additional 470 directed two-seed comparisons including a fault after clean-span elision, and the loaded six-checkpoint development trace. The dense ALU-8 development comparison used the managed evaluator and matched full final state. The verified profiled DLL SHA-256 is 7C815D3AD7CDD11CEA85012DF58AB5911B35976274C86607058F4DB52C080A03.
+
+## December 12 matched desktop and headless profiling
+
+The ABI v12 PGO DLL was identical in .NET 10 and Unity 6000.0.46f1 Mono. Seed 21, the real 1,024-word RAM initialization and readback, programmer INIT/R, the internal clock period of three, and the ten-frame external master half-period were held constant. Each sample timed 409,600 evaluated native frames after 2,000 running warm-up frames. Every sample retired 1,138 instructions with 409,600 native calls and zero fallback, skips, logical advances or timed thread allocations. Desktop had full running player visualization. All 24 desktop final states matched their corresponding headless full snapshots across three paired rounds.
+
+| Mode | PrimeSieve768 median SPS | Factorial69 median SPS |
+| --- | ---: | ---: |
+| Current desktop, 100K cap | 60,111.6 | 61,496.9 |
+| Desktop uncapped | 66,908.4 | 67,833.4 |
+| Desktop uncapped, audio timing disabled for diagnosis | 68,809.4 | 69,634.9 |
+| Desktop uncapped, 10 frames per Unity bridge call | 72,307.7 | 73,101.2 |
+| Headless, audio timing enabled | 77,809.0 | 78,586.8 |
+
+Capped PrimeSieve medians were 6,814 ms wall, 5,702 ms inside the managed core call including native evaluation, 823 ms pacing, 39 ms visual synchronization, and 12 ms waiting for the bridge lock. Capped Factorial69 medians were 6,660, 5,530, 843, 35 and 12 ms respectively. The capped trace exceeded the user-observed 49K plateau on this matched input, and the cap accounted for a reproducible portion of the gap. The instrumentation does not split managed core time from native C time. The diagnostic 10-frame bridge option kept the existing one native call per addressed-memory frame. Audio-disable and bridge batching were measurement controls.
+
+The independent machine-code interpreter reached the stable loop at 029D after 123,190 instructions for the genuine Factorial69 image with SHA-256 27E20B2BB7CFDA7210FA37B4CD62F5F7666A3AD08A8D2C0F365635E128118EAC. RAM 02A0–02A3 was 0001, 0045, 0019 and E996, matching the user-reported desktop result. The 25 base-10,000 words at 03E7–03FF reconstructed the independent BigInteger result of 69!. These are development measurements and independent program-output calculations.
