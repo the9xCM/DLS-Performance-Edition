@@ -144,3 +144,9 @@ The authentic source is Zhatt's ZHT93 archive. The untouched ZIP, read-only extr
 Open the ZHT93 project and then the chip of the same name. Press R, then C. The saved rate is 10,000 TPS and the clock flips every three simulation ticks. C toggles the clock and X advances it when stopped. W/S and I/K control the paddles. Original program, appearance and audio remain in the circuit.
 
 The matched Unity stock and PE traces used seed 21 and the same keyboard waveform. They matched all sampled RGB buffers at the saved target and uncapped. TEST_RESULTS.md records throughput, floor, latency and variance. The trusted ordinary PE build remains VisualFix-HotOwner-Dec12 unless a later checkpoint below selects a new player. The standalone Dls.Zht93Diagnostics project is a development harness. Independent benchmark registration belongs to the separate qualification suite owner.
+
+### ZHT93 player and next latency work
+
+The ordinary player is C:/Users/NTCommander/Documents/Codex/dls-campaign/VisualFix-ZHT93-Dec12/DigitalLogicSimulator.exe, from Unity source b7c537d and the retained ABI v13 hot-owner DLL. Start the isolated writable local project with work/zht93-acquisition/Launch-ZHT93.ps1. If the screen stays black after R and C, reopen the ZHT93 chip through chip search, then press R and C again. This recovered the final smoke without edits. Keep the archive, all fixtures, player package, and stock diagnostic source separate.
+
+The external fixture handoff is work/zht93-acquisition/ZHT93-PROVENANCE.md. The published development harness source is src/Dls.Zht93Diagnostics. The rejected reorder materialization, static-arrival and gameplay-trained profile trials are preserved under work/zht93-* and documented in TEST_RESULTS.md. Periodic reorder remains the leading measured latency tail. Independent acceptance registration requires the independently maintained suite.
