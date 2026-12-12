@@ -442,10 +442,15 @@ static void plan_groups(scalar_context *ctx)
     if (ctx->ir.slot_count != 0)
         memset(ctx->group_watch, 0, (size_t)ctx->ir.slot_count * sizeof(*ctx->group_watch));
     ctx->group_dirty = UINT64_MAX;
+    /* Scale the cap with the amount of schedule represented by each bit.
+     * Restrict the cap so a single changed slot cannot wake an arbitrarily long span. */
+    int32_t max_span = 1 + (ctx->schedule_count - 1) / 64;
+    if (max_span < 128) max_span = 128;
+    if (max_span > 512) max_span = 512;
     int32_t start = 0;
     while (start < ctx->schedule_count && ctx->group_count < 64) {
         int32_t end = start;
-        while (end < ctx->schedule_count && end - start < 128 && group_eligible(ctx, ctx->schedule[end])) end++;
+        while (end < ctx->schedule_count && end - start < max_span && group_eligible(ctx, ctx->schedule[end])) end++;
         if (end - start >= 24) {
             uint64_t bit = UINT64_C(1) << ctx->group_count;
             ctx->groups[ctx->group_count++] = (scalar_group){start, end};

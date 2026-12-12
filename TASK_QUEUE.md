@@ -72,3 +72,9 @@ The pinned upstream simulator remains the oracle. Preserve independent qualifica
 1. Start from ABI v12 for further exact route specialization. Use the dense switching and loaded paired runs as separate acceptance workloads.
 2. Examine variable group widths and direct specialized delivery inside active groups. Keep the prior candidate on a representative regression and preserve exact fault-prefix and full inspection diagnostics.
 3. Continue remaining isolated desktop interaction coverage and independent qualification handoff, with full SHA circuit execution and sustained loaded throughput still tracked separately.
+
+## December 12 continuation
+
+1. Use the deadline-paced player and span-sized native kernel as the next selected baseline. Use the causal timing probe to compare later, denser phases of genuine Factorial69 and PrimeSieve768.
+2. Complete portable and profiled fused NAND and stable fanout comparisons. Exercise dense and fault fixtures and keep only representative improvements. Continue toward exact compiled straight-line spans with measured dispatch and locality savings.
+3. Measure sustained loaded desktop throughput against the 100K and longer-term targets. Keep independent desktop qualification and full SHA circuit completion separate from development results.

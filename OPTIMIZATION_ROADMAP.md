@@ -69,3 +69,7 @@ Eligible fixed schedule routes now carry single-arrival records implicitly. A su
 ## Dirty traversal and circuit compilation
 
 ABI v12 skips a clean, side-effect-free span of the actual stock schedule while completing the whole frame. Use the retained dirty traversal and its representative timings as the next baseline. Static specialization can target these resolved ordered spans, retaining slot writes and readback at every observable boundary. Continue to compare this technique against conservative straight-line native code and independent scalar versus SIMD lanes using sparse and dense inputs.
+
+## December 12 architecture trials
+
+Use the matched Unity trace and deadline-paced player for desktop comparisons. Try straight-line kernels first where the fixed schedule proves all reads, writes, dirty marks and fault cuts. A temporal lookup table would need ordered internal updates and feedback values at their original read sites, with observable pins retained. The fused NAND trial specifically preserves each original fanout store. The stable-fanout follow-up needs proven exclusive writers. Treat settled-output caching as a different compatibility contract. [DLS PR #507](https://github.com/SebLague/Digital-Logic-Sim/pull/507) · [Verilator internals](https://github.com/verilator/verilator/blob/master/docs/internals.rst)

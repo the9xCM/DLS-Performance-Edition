@@ -318,3 +318,22 @@ The ABI v12 PGO DLL was identical in .NET 10 and Unity 6000.0.46f1 Mono. Seed 21
 Capped PrimeSieve medians were 6,814 ms wall, 5,702 ms inside the managed core call including native evaluation, 823 ms pacing, 39 ms visual synchronization, and 12 ms waiting for the bridge lock. Capped Factorial69 medians were 6,660, 5,530, 843, 35 and 12 ms respectively. The capped trace exceeded the user-observed 49K plateau on this matched input, and the cap accounted for a reproducible portion of the gap. The instrumentation does not split managed core time from native C time. The diagnostic 10-frame bridge option kept the existing one native call per addressed-memory frame. Audio-disable and bridge batching were measurement controls.
 
 The independent machine-code interpreter reached the stable loop at 029D after 123,190 instructions for the genuine Factorial69 image with SHA-256 27E20B2BB7CFDA7210FA37B4CD62F5F7666A3AD08A8D2C0F365635E128118EAC. RAM 02A0–02A3 was 0001, 0045, 0019 and E996, matching the user-reported desktop result. The 25 base-10,000 words at 03E7–03FF reconstructed the independent BigInteger result of 69!. These are development measurements and independent program-output calculations.
+
+## Deadline pacing and native group geometry
+
+Three alternating pairs used the same 409,600-frame loaded desktop traces and stage timers. Only the pacing strategy differed within each pair.
+
+| Workload | Per-tick wait SPS | Deadline SPS | Median paired gain |
+| --- | ---: | ---: | ---: |
+| PrimeSieve768 | 60,725.0 | 71,438.7 | 17.64% |
+| Factorial69 | 61,811.1 | 69,715.8 | 12.90% |
+
+PrimeSieve pacing time fell from 842 to 24 ms and Factorial69 from 869 to 24 ms. Both programs matched all six paired full final states. The separate 10,000 SPS cap delivered 10,000.5 SPS with deadline pacing over 50,000 frames, compared with 9,727.8 previously. The deadline calculation includes work spent on other parts of the loop, with a bounded catch-up window after stalls. The timed core, audio and input behavior stayed enabled.
+
+Adaptive span sizing uses ceil(schedule operations / 64), bounded to 128–512 operations. It changed only C plan construction. In the separate 3-round PGO matrix it raised isolated TTA32-DC from 38,792 to 53,910 SPS (+38.88% paired), RAM-sync by 5.74%, and PrimeSieve768 from 79,677.4 to 81,926.2 SPS (+2.26% paired). Factorial69 was flat (−0.29% paired). Dense ALU-8 and BuzzTest varied by −1.26% and −1.98%. The portable comparison also gained 41.54% on TTA32-DC. Constant 64, 256 and 512 widths and the earlier single-arrival-only span loop remain scratch alternatives. In the prior direct pairs, the span loop improved loaded throughput but regressed RAM-sync by 5.36%.
+
+Geometry PGO passed 14,658 stock full-state snapshots per backend, the 470-snapshot fault/dirty diagnostic, and six full stock Factorial69 checkpoints. The ordinary Unity 6000.0.46f1 player selected native scalar, displayed the complete CPU buses and seven-segment readback, paused at step zero, advanced to one, resumed, and exited without a simulation or renderer shutdown error. The smoke did not run a loaded timing sample.
+
+The unmodified historical desktop log also showed workload dependence. Among 284 consecutive five-second samples with at least 90 view bindings, windows below 440 gate evaluations per frame had median 73,451 SPS. Samples at 440–499 had 60,746 SPS, while 500–599 had 53,142 SPS. The log did not identify the loaded image for each window. This motivates a separate later-program test under identical inputs.
+
+The agreeing-driver PCG candidate preserved exact words and advances in its focused 50,000-arrival diagnostic. In the representative PGO matrix it gained only 2.71% on loaded PrimeSieve, lost 2.87% on MEM-256 and lost 0.64% on the contention-heavy RAM-sync. It remains in scratch. The fused NAND and stable fanout candidates are being evaluated separately.
