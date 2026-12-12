@@ -84,3 +84,9 @@ The pinned upstream simulator remains the oracle. Preserve independent qualifica
 1. Resume at the latest verified ordinary Unity player and matching kernel in HANDOFF.md. Keep the paired loaded windows and dense/sparse workload matrix as acceptance evidence for development changes.
 2. Measure dirty-group coverage and destination metadata access before choosing the next region encoding. Keep any wide fallback local to affected operations. Preserve the unmodified eager and fault-recovery semantics.
 3. Prototype circuit-specific regular blocks with local shape and dispatch proofs. Keep full-state equivalence and actual desktop performance as gates for promotion.
+
+## ZHT93 and latency floors
+
+1. Retain ZHT93 as an external author-attributed fixture. Use the same waveform and clock period on the pinned stock and PE backends.
+2. For performance promotion, compare 100 ms and 250 ms floors, P99/P99.9 service and completion gaps, and variance alongside aggregate TPS. Mark stock-stalled seeds separately from active gameplay.
+3. Hand off the verified fixture identity and observed evidence to the independent qualification owner. Keep the development harness and external assets out of their acceptance-test definitions.

@@ -460,3 +460,35 @@ A separate licensed build produced the ordinary VisualFix-HotOwner-Dec12 player 
 #### Dirty-span coverage probe
 
 The existing planner covered 6,402 of 7,821 logical operations on PrimeSieve. TTA32-DC used all 64 bits and left 3,242 eligible operations after the last watched span. RAM-sync also used all 64 bits and left 27,373 eligible operations after its last watched span. PrimeSieve had 17,711 slots watched by one group, 2,839 watched by two, and 5,286 watched by none. These are compile-time membership counts under the ordered-pair plan. They do not measure runtime slot changes or cache behavior.
+
+## ZHT93 Pong development qualification
+
+Zhatt's own ZHT93 follow-up distributed the archive through Google Drive. The preserved 468,976-byte ZIP has SHA-256 7CEF44B88829CDFCCD0627ECE85D19F83D759ACB9A762760BA41C722A6DD9EF2. The 157-file manifest matched the preserved extraction and all five development copies after initial use. Itch.io's post and the archive cover public acquisition. The archive has no license file, and Zhatt's invitation to use the work addresses Sebastian Lague. The project stays out of distributed builds and Git. [Author's release](https://itch.io/post/13006409) · [Author's community posts](https://itch.io/profile/zhatt)
+
+The saved project specifies DLS 2.1.6, 10,000 target ticks per second, and three ticks per clock transition. Open the ZHT93 chip from the ZHT93 project, tap R to reset, and tap C to start or stop the circuit clock. X advances the clock while stopped. W/S move player 1 up/down and I/K move player 2 up/down. Stock and PE displayed active Pong from the embedded ROM with their original graphics. The pinout and program, microinstruction and palette ROMs were not edited.
+
+### Matched active gameplay
+
+Measured three pairs per setting at seed 21 with 4,096 warm-up frames and 100,000 timed frames each. Unity 6000.0.46f1 ran with the original board, live visualization and audio. The stock development host contains isolated storage, the fixed test seed, and the external input and timing hooks. The pinned stock simulator in the engineering checkout remains untouched. The standalone timing host steps the pinned stock simulator directly and measures separately from snapshots. Floors are the minimum throughput in complete fixed windows and latency percentiles cover the time spent in one simulation step.
+
+| Run type | Stock / PE median TPS | Stock / PE median 100 ms floor | Stock / PE P99 service, µs | Stock / PE P99.9 service, µs |
+| --- | ---: | ---: | ---: | ---: |
+| Unity at saved 10K target | 9,145 / 10,000 | 8,320 / 9,990 | 185.1 / 54.6 | 296.8 / 100.9 |
+| Unity uncapped | 9,181 / 135,529 | 8,530 / 123,600 | 194.9 / 49.5 | 296.3 / 102.9 |
+| Standalone uncapped | 18,576 / 155,817 | 16,410 / 121,490 | 67.4 / 46.6 | 124.1 / 68.9 |
+
+At the saved target, the worst 100 ms floor across three trials was 7,730 stock and 9,990 PE. Uncapped Unity runs ranged from 9,011–9,538 stock and 129,864–136,566 PE, with TPS sample CVs of 2.91% and 2.69%. The worst uncapped 100 ms floors were 8,420 and 108,320. Uncapped P99/P99.9 completion gaps were 196.2/296.7 µs stock and 49.8/105.2 µs PE. The longest uncapped individual service tick across the three desktop trials was 829.2 µs stock and 391.4 µs PE. The standalone sample duration was about 0.63–0.64 seconds on PE and 5.37–5.44 seconds on stock. Its worst single PE pause reached 1.46 ms.
+
+All six Unity pairs matched 99 complete RGB front buffers. One pair had 51 distinct screens, white ball at 11 pixel positions, paddle movement on both sides, and scoring and win-screen frames. At the saved target the PE audio callback logged nonzero peaks on all three trials. Each PE timed run executed all 100,000 frames in 100,000 native calls, with zero fallback, skips, logical advances or allocations, and 12,994,839 evaluated gates. Standalone traces recorded 128 timed bytes on both backends. The stock standalone workload evaluated 241,700,000 builtin operations per sample from its unconditionally evaluated builtin count.
+
+An initial Unity Mono diagnostic could not replace the stock readonly RNG using reflection. Moving seed selection to initialization fixed the pilot. A second PGO-player pilot let main-thread keyboard publication overwrite held input. Exact RGB comparison identified the error. Its timings are invalid. The corrected diagnostic exclusively owns the keyboard input during the waveform and has no production changes.
+
+Periodic reorder is the current tail lead. In uncapped PE Unity, median ordinary-tick P99 was 15.8 µs. At the scheduled reorder positions the median P50/P99 were 51.3/144.2 µs. This is software timing grouped by frame index. There are no hardware cache-counter measurements. The compared recordings and raw latencies are in work/zht93-acquisition/desktop-matched-input-owned.
+
+The standalone baseline matched 572 full snapshots through 104,096 ticks for each of seeds 21, 113, and −71237. Seeds 21 and 113 produced 53 and 51 distinct sampled front buffers with six sampled nonzero note registrations apiece. Seed −71237 stayed black on both stock and PE under the same startup waveform. It remains a stock parity case and is excluded from the active-play timing cohort.
+
+### First ZHT93 optimization screen
+
+The deferred-overwrite candidate drops the old-arrival scan on a successful periodic reorder. A fault still materializes untouched prior arrivals. The focused C diagnostic and 572 full snapshots per active seed and the stalled seed agreed with stock. Five paired standalone gameplay windows improved median P99/P99.9 from 45.5/51.4 to 40.1/46.3 µs. The lowest 100 ms floor fell from 125,740 to 112,610 TPS and its sample CV rose from 2.74% to 5.19%. Three repeated uncapped Unity pairs also matched RGB while the median 100 ms floor fell from 127,150 to 124,600 and the lowest fell from 121,590 to 117,130. The candidate stayed out of release. The median uncapped Unity service P99 improved from 49.8 to 45.3 µs.
+
+The adaptive overflow-span planner matched the same stock gameplay snapshots. It gained 34.96% paired on TTA32-DC and 6.20% on RAM-sync, but lost 2.53% on MEM-256. Its worst five-run ZHT93 100 ms floor was 123,670 TPS versus 125,740 on the retained owner kernel. It remains a separate trial. Headless samples, the deferred candidate Unity results, and raw timing arrays are under work/zht93-acquisition.

@@ -136,3 +136,11 @@ The 819,200-frame Factorial69 trace after three million warm-up frames reached 9
 Resume with the ABI v13 hot-owner engine and ordinary Unity source b7c537d. The latest player is C:/Users/NTCommander/Documents/Codex/dls-campaign/VisualFix-HotOwner-Dec12/DigitalLogicSimulator.exe. The matched diagnostic source is 80e70e2. The PGO DLL in work/dls-dec12-hot-owner-pgo hashes to 88809D6E3B4CB785E204344D9E38EA99DD21AF1AF34295B65575A26CE99FDFE9. Use the matching ABI v13 host with this DLL. The full prior ordered-pair player and recovery bundles remain available.
 
 Loaded desktop comparison runs reached 95,300–97,912 TPS on PrimeSieve768 and 95,836–96,217 TPS on Factorial69. The fresh ordinary build passed DirectIR, pause, single-step, resume, isolated NAND placement and shutdown checks. The 100K sustained loaded milestone remains open. Group coverage diagnostics are in work/dls-dec12-group-layout-source. Use the coverage evidence to choose a bounded regional planner before attempting another global schedule encoding.
+
+## ZHT93 Pong
+
+The authentic source is Zhatt's ZHT93 archive. The untouched ZIP, read-only extraction, SHA-256 file manifest, and separate stock, PE and standalone development copies live in work/zht93-acquisition. The release does not grant this fork redistribution rights. Keep the project and ROMs external to the repository and players. [Zhatt's original distribution](https://itch.io/post/13006409)
+
+Open the ZHT93 project and then the chip of the same name. Press R, then C. The saved rate is 10,000 TPS and the clock flips every three simulation ticks. C toggles the clock and X advances it when stopped. W/S and I/K control the paddles. Original program, appearance and audio remain in the circuit.
+
+The matched Unity stock and PE traces used seed 21 and the same keyboard waveform. They matched all sampled RGB buffers at the saved target and uncapped. TEST_RESULTS.md records throughput, floor, latency and variance. The trusted ordinary PE build remains VisualFix-HotOwner-Dec12 unless a later checkpoint below selects a new player. The standalone Dls.Zht93Diagnostics project is a development harness. Independent benchmark registration belongs to the separate qualification suite owner.

@@ -63,3 +63,7 @@ Portable scalar native ABI v12 adds dirty groups to fixed-order replay. Both por
 The ordered NAND-pair variant passed portable and PGO standalone development checks and a fresh ordinary Unity build. Loaded early and late program states matched across the retained engine and prior native player. HANDOFF.md identifies the matching artifacts and TEST_RESULTS.md contains the measured frame, allocation and throughput evidence. Independent qualification remains separate.
 
 ABI v13 adds a four-byte dirty owner index per logical slot and removes the pin metadata and pure flag loads from changed-target marking. The matched ordinary Unity player and exact portable/PGO diagnostic results are in HANDOFF.md and TEST_RESULTS.md. The pinned oracle, reference and managed fallback paths remain the compatibility baseline.
+
+## ZHT93 active gameplay
+
+The isolated original author archive and provenance are recorded in HANDOFF.md. A pinned stock Unity 2.1.6 host and a matching PE host drove active Pong from the original ROM with the same waveform. Development runs matched RGB buffers and measured default-speed and uncapped floors. A separate standalone harness verifies complete state and classifies periodic reorder latency. TEST_RESULTS.md contains results and scope.
