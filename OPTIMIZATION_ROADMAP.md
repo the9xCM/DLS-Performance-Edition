@@ -73,3 +73,7 @@ ABI v12 skips a clean, side-effect-free span of the actual stock schedule while 
 ## December 12 architecture trials
 
 Use the matched Unity trace and deadline-paced player for desktop comparisons. Try straight-line kernels first where the fixed schedule proves all reads, writes, dirty marks and fault cuts. A temporal lookup table would need ordered internal updates and feedback values at their original read sites, with observable pins retained. The fused NAND trial specifically preserves each original fanout store. The stable-fanout follow-up needs proven exclusive writers. Treat settled-output caching as a different compatibility contract. [DLS PR #507](https://github.com/SebLague/Digital-Logic-Sim/pull/507) · [Verilator internals](https://github.com/verilator/verilator/blob/master/docs/internals.rst)
+
+## Exact fused fanout milestone
+
+Use the retained ordered NAND lowering as a first circuit-specific execution plan. Restrict future static superoperations to proven ordered effects and compare compact descriptor layouts, active-region dispatch and generated straight-line blocks. A LUT may represent a small transition after testing feedback, floating masks, internal readback, and intermediate state. Full-frame progress and PCG and fault boundaries stay the acceptance criteria.

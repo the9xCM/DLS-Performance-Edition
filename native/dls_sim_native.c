@@ -4,6 +4,9 @@
 #define EXPORT __declspec(dllexport)
 #define DISCONNECTED UINT32_C(0xffff0000)
 #define SINGLE_BIT UINT32_C(0x00010001)
+#define NAND_STABLE UINT32_C(0x40000000)
+#define NAND_FANOUT_PROVEN UINT32_C(0x20000000)
+#define NAND_INPUT_SLOT UINT32_C(0x1fffffff)
 
 enum { INPUTS, BUILTIN, OUTPUTS };
 enum { READY_UNPLANNED, READY_EAGER, READY_REPLAY };
@@ -120,9 +123,8 @@ static inline void mark(scalar_context *ctx, int32_t chip)
     ctx->ir.l1_summary[word >> 6] |= UINT64_C(1) << (word & 63);
 }
 
-static inline int take(scalar_context *ctx, int32_t chip)
+static inline int take_dirty(scalar_context *ctx, int32_t chip)
 {
-    if (!ctx->pure[chip]) return 1;
     int32_t word = chip >> 6;
     uint64_t *parent = ctx->ir.l1_summary + (word >> 6);
     uint64_t member = UINT64_C(1) << (word & 63);
@@ -133,6 +135,16 @@ static inline int take(scalar_context *ctx, int32_t chip)
     *dirty &= ~bit;
     if (!*dirty) *parent &= ~member;
     return 1;
+}
+
+static inline int take(scalar_context *ctx, int32_t chip)
+{
+    return !ctx->pure[chip] || take_dirty(ctx, chip);
+}
+
+static inline int is_builtin(int32_t kind)
+{
+    return kind == BUILTIN || kind < 0;
 }
 
 static inline void emit_slot(scalar_context *ctx, int32_t slot, uint32_t value, int watch_groups)
@@ -431,7 +443,7 @@ EXPORT int32_t dls_scalar_reorder(scalar_context *ctx)
  * Any ordinary-frame change to a watched slot invalidates its groups. */
 static int group_eligible(scalar_context *ctx, scalar_operation op)
 {
-    if (op.kind == BUILTIN && !ctx->pure[op.chip]) return 0;
+    if (is_builtin(op.kind) && !ctx->pure[op.chip]) return 0;
     for (int32_t edge = op.start; edge < op.start + op.count; edge++)
         if (ctx->replay_sources[edge] >= 0) return 0;
     return 1;
@@ -460,7 +472,7 @@ static void plan_groups(scalar_context *ctx)
                     ctx->group_watch[ctx->route_sources[edge]] |= bit;
                     ctx->group_watch[ctx->ir.aux_slots[edge]] |= bit;
                 }
-                if (op.kind == BUILTIN) {
+                if (is_builtin(op.kind)) {
                     const scalar_chip *chip = &ctx->chips[op.chip];
                     for (int32_t pin = 0; pin < chip->in_slots; pin++) ctx->group_watch[chip->in_slot + pin] |= bit;
                     for (int32_t pin = 0; pin < chip->out_slots; pin++) ctx->group_watch[chip->out_slot + pin] |= bit;
@@ -468,6 +480,34 @@ static void plan_groups(scalar_context *ctx)
             }
         }
         start = end > start ? end : start + 1;
+    }
+}
+
+static int has_non_delivery_writer(const scalar_context *ctx, int32_t target)
+{
+    const scalar_chip *root = &ctx->chips[0];
+    if (target >= root->in_slot && target - root->in_slot < root->in_slots) return 1;
+    int32_t owner = ctx->pins[target].owner;
+    const scalar_chip *chip = &ctx->chips[owner];
+    return ctx->gate_by_chip[owner] >= 0 && target >= chip->out_slot && target - chip->out_slot < chip->out_slots;
+}
+
+/* A negative tag stores the NAND input slot. Stable fanout additionally
+ * requires a sole writer for the output and for each destination. */
+static void plan_fused_nands(scalar_context *ctx)
+{
+    for (int32_t i = 0; i < ctx->schedule_count; i++) {
+        scalar_operation *op = &ctx->schedule[i];
+        if (!is_builtin(op->kind) || !ctx->pure[op->chip]) continue;
+        op->kind = BUILTIN;
+        const gate_hot *gate = &ctx->ir.gates[ctx->gate_by_chip[op->chip]];
+        if (gate->op != NAND || gate->in0 != gate->out0 - 2 || (uint32_t)gate->in0 > NAND_INPUT_SLOT) continue;
+        int stable = op->count != 0 && ctx->ready_counts[gate->out0] == 0;
+        int32_t edge = op->start, end = edge + op->count;
+        for (; edge < end && ctx->replay_sources[edge] == ~gate->out0; edge++) {
+            if (stable && has_non_delivery_writer(ctx, ctx->ir.aux_slots[edge])) stable = 0;
+        }
+        if (edge == end) op->kind = INT32_MIN + gate->in0 + (stable ? (int32_t)NAND_STABLE : 0);
     }
 }
 
@@ -515,6 +555,7 @@ static void plan_readiness(scalar_context *ctx)
     }
     ctx->ready_plan = READY_REPLAY;
     plan_groups(ctx);
+    plan_fused_nands(ctx);
 }
 
 static void restore_ready_prefix(scalar_context *ctx, int32_t completed)
@@ -535,11 +576,44 @@ static void restore_ready_prefix(scalar_context *ctx, int32_t completed)
     ctx->group_sample_frames = ctx->group_sample_elided = 0;
 }
 
+static inline void replay_fused_nand(scalar_context *ctx, scalar_operation op, int32_t *kind, int watch_groups)
+{
+    ir_context *ir = &ctx->ir;
+    uint32_t *slots = ir->slots;
+    uint32_t tag = (uint32_t)op.kind;
+    int32_t in = (int32_t)(tag & NAND_INPUT_SLOT), out = in + 2;
+    int proven = (tag & NAND_FANOUT_PROVEN) != 0;
+    uint32_t value;
+    if (take_dirty(ctx, op.chip)) {
+        value = 1u ^ ((slots[in] & slots[in + 1]) & 1u);
+        ir->gate_evaluations++;
+        if (proven && value == slots[out]) return;
+        emit_slot(ctx, out, value, watch_groups);
+    } else {
+        if (proven) return;
+        value = slots[out];
+    }
+    for (int32_t edge = op.start, end = edge + op.count; edge < end; edge++) {
+        int32_t target = ir->aux_slots[edge];
+        if (value != slots[target]) {
+            slots[target] = value;
+            mark(ctx, ctx->pins[target].owner);
+            if (watch_groups) ctx->group_dirty |= ctx->group_watch[target];
+        }
+    }
+    /* Only an executed delivery can establish equality after compilation. */
+    if (!proven && (tag & NAND_STABLE) != 0) *kind = op.kind + (int32_t)NAND_FANOUT_PROVEN;
+}
+
 static inline int32_t replay_span(scalar_context *ctx, int32_t start, int32_t end, int lazy_ready, int watch_groups)
 {
     for (int32_t i = start; i < end; i++) {
         scalar_operation op = ctx->schedule[i];
-        if (op.kind == BUILTIN && take(ctx, op.chip) && !evaluate(ctx, op.chip, watch_groups)) return i;
+        if (lazy_ready && op.kind < 0) {
+            replay_fused_nand(ctx, op, &ctx->schedule[i].kind, watch_groups);
+            continue;
+        }
+        if (is_builtin(op.kind) && take(ctx, op.chip) && !evaluate(ctx, op.chip, watch_groups)) return i;
         propagate(ctx, op.start, op.count, !lazy_ready, watch_groups);
         if (!lazy_ready && op.kind != INPUTS) ctx->ready[op.chip] = 0;
     }

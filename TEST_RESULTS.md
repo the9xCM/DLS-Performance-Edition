@@ -337,3 +337,27 @@ Geometry PGO passed 14,658 stock full-state snapshots per backend, the 470-snaps
 The unmodified historical desktop log also showed workload dependence. Among 284 consecutive five-second samples with at least 90 view bindings, windows below 440 gate evaluations per frame had median 73,451 SPS. Samples at 440–499 had 60,746 SPS, while 500–599 had 53,142 SPS. The log did not identify the loaded image for each window. This motivates a separate later-program test under identical inputs.
 
 The agreeing-driver PCG candidate preserved exact words and advances in its focused 50,000-arrival diagnostic. In the representative PGO matrix it gained only 2.71% on loaded PrimeSieve, lost 2.87% on MEM-256 and lost 0.64% on the contention-heavy RAM-sync. It remains in scratch. The fused NAND and stable fanout candidates are being evaluated separately.
+
+## Fused NAND and stable ordered fanout
+
+The first fusion avoids generic NAND dispatch and shares a single value across all deferred single arrivals from its output. Portable fusion improved PrimeSieve768 by 10.50% and Factorial69 by 8.79% against portable ABI v12, but the same PGO trial regressed dense ALU-8 by 5.33% and RAM-sync by 3.64%. Adding a dense held-out-style training fixture improved the dense case, but cost 6.71% on TTA32-DC against the first fusion profile. Neither was selected in isolation.
+
+The stable-fanout extension retains complete first delivery, then avoids traversal when compile-time exclusive-writer checks and current output prove an unchanged value at every destination. Compared with portable fusion, it gained 17.31% on PrimeSieve768 and 19.30% on Factorial69. In the corresponding PGO comparison the paired gains were 11.19% and 8.82%. The combined profile below also uses the retained schedule-dependent group sizing.
+
+| Workload | Geometry PGO median SPS | Combined PGO median SPS | Median paired change |
+| --- | ---: | ---: | ---: |
+| Loaded PrimeSieve768 | 81,821.3 | 101,785.6 | +24.32% |
+| Loaded Factorial69 | 80,744.2 | 101,391.9 | +25.34% |
+| TTA32-DC steady | 53,429 | 75,316 | +42.76% |
+| TTA32-SC steady | 140,678 | 155,328 | +11.27% |
+| RAM-sync switching | 6,854 | 8,569 | +24.54% |
+| MEM-256 switching | 77,976 | 95,246 | +16.67% |
+| ALU-8 dense | 194,488 | 193,582 | −1.23% |
+| ALU-8 switching | 2,124,121 | 2,206,531 | +3.38% |
+| BuzzTest switching | 1,339,377 | 1,328,004 | +0.15% |
+
+Three alternating rounds used the same real programs and stimulus. Each loaded run evaluated every one of 81,920 frames in C with one native call per frame. There were zero allocations, fallback frames, skipped frames or logically advanced frames, and 228 instructions retired. PrimeSieve768 evaluated 31,706,670 gates and elided 446,552,786 schedule operations. Factorial69 evaluated 31,841,533 gates and elided 446,241,785 schedule operations. The extra NAND fanout elision does not count as eliding a complete schedule operation.
+
+Portable and PGO builds passed 14,658 stock snapshots per backend and the 470-snapshot directed fault test. Both genuine program images matched the six stock full-state checkpoints. The local C probe also matched generic replay across readiness, dirtiness, feedback, contention, a partial ROM fault, eager fallback, replanning and the three possible competing-writer exclusions. Run it from the repo root with gcc -std=c11 -O2 -Wall -Wextra -Werror native/dls_stable_fanout_probe.c -o build/native/dls_stable_fanout_probe.exe.
+
+The express direct-store variant used the same proof to bypass destination reads when the NAND output changed. It lost 4.16% on TTA32-DC versus the selected combined kernel, with PrimeSieve essentially flat (+0.12%). The extra lowering remains in scratch.

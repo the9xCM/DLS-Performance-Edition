@@ -115,3 +115,9 @@ Eight ordinary frames sample elided operations. Below one eighth of the full sch
 A dirty group can cover up to 128–512 operations, derived from the full order length and the 64-bit watch budget. This lets large schedules cover more eligible operations with the same one-word invalidation masks. The minimum eligible span, writer/reader masks, ordered fault-prefix semantics and adaptive dense guard are preserved.
 
 The desktop worker maintains a monotonic deadline at its configured frequency. It carries forward prior elapsed work when a slow tick exceeds one period. It bounds catch-up debt to a millisecond, then resets the pacing phase on pause, single-step entry and speed changes. Each requested simulation frame still executes through the same core and bridge, including audio, keyboard, visual readback and reorders.
+
+## Ordered NAND fanout lowering
+
+The ordinary fixed-order planner recognizes pure NANDs with adjacent packed inputs and output and only deferred single-arrival routes from that output. It uses the existing schedule kind field to carry the input slot and two flags. It can mark a fanout stable only when the NAND output has no scheduled arrival and targets have no injected root value or builtin output assignment. Since every target has exactly one scheduled arrival, the first real delivery establishes equality. If a later NAND retains the same output, each target remains equal and its deferred arrival metadata still derives from the schedule. Dirty gate accounting remains exact.
+
+The native reorder and eager paths use the existing evaluator and route order. A NAND operation is indivisible with respect to native faults. Planning replaces tags when the order changes. The partial-frame prefix uses the original logical order and routes, including the erased deliveries, to recover readiness and arrival state. No new storage maps, codegen ABI or data-format changes are required.

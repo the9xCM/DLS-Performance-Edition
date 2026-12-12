@@ -102,3 +102,9 @@ Factorial69 machine code independently reached its terminal loop after 123,190 i
 The current ordinary player is C:/Users/NTCommander/Documents/Codex/dls-campaign/VisualFix-PacedGeometry-Dec12/DigitalLogicSimulator.exe, from staged Unity commit 57b5b00. The original desktop player and the ABI v12 checkpoint remain available. The diagnostics-only source is on desktop-diagnostics-dec12 at ce96546, with the matched trace launcher in work/dls-dec12-launch-trace.ps1. Select the DeadlineTrace player there for the optional deadline flag.
 
 The desktop now paces to a running deadline and bounds catch-up to one millisecond. It continues to sample and step once per circuit frame. Dirty group width grows with schedule size on larger circuits. The native ABI and reference simulator are unchanged. Geometry PGO DLL SHA-256 is 519FBC41834B502BF4FFE1F3FB7FF1744541150C2377FB1BF0C35D6B9FDA9FD0. The build validated pause, single step, resume, DirectIR and clean shutdown on the isolated complete SUBLEQ circuit. A loaded 100K desktop run remains open.
+
+## Stable ordered NAND fanout
+
+The selected ABI v12 kernel retains bounded schedule-dependent group sizing and lowers eligible NAND operations. A proven unchanged fanout can omit its route traversal. The native profile is in work/dls-dec12-combined-pgo and hashes to 9DAA023BDBF7AE1A6FCC43F67738CAB800507E2B9ECABBC3017BDA40A445499B. The default native DLL remains portable. The geometry-only desktop player remains the normal verified artifact until the separate desktop full-state and throughput comparisons complete.
+
+Paired headless medians exceeded 100,000 SPS on PrimeSieve768 and Factorial69 at 101,785.6 and 101,391.9 respectively. This is a headless result. Resume actual loaded Unity tests with work/dls-dec12-late-pair.ps1. The matched diagnostic runs preserve 1,024-word initialization, per-frame native memory calls, and compare full final state.
