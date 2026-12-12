@@ -108,3 +108,9 @@ The desktop now paces to a running deadline and bounds catch-up to one milliseco
 The selected ABI v12 kernel retains bounded schedule-dependent group sizing and lowers eligible NAND operations. A proven unchanged fanout can omit its route traversal. The native profile is in work/dls-dec12-combined-pgo and hashes to 9DAA023BDBF7AE1A6FCC43F67738CAB800507E2B9ECABBC3017BDA40A445499B. The default native DLL remains portable. The geometry-only desktop player remains the normal verified artifact until the separate desktop full-state and throughput comparisons complete.
 
 Paired headless medians exceeded 100,000 SPS on PrimeSieve768 and Factorial69 at 101,785.6 and 101,391.9 respectively. This is a headless result. Resume actual loaded Unity tests with work/dls-dec12-late-pair.ps1. The matched diagnostic runs preserve 1,024-word initialization, per-frame native memory calls, and compare full final state.
+
+## Stable fanout desktop deployment
+
+The current ordinary desktop player is C:/Users/NTCommander/Documents/Codex/dls-campaign/VisualFix-PacedStable-Dec12/DigitalLogicSimulator.exe, from VisualFix commit 3f4c9fd. The package was compared file by file with the deadline-paced geometry player. Its verified native plugin is the sole changed file. The earlier player, source, and recovery bundles remain available. Diagnostic source b38b6e9 adds a variable warm-up window and can reproduce the actual Unity comparisons with the recorded loader and DLL.
+
+Engine checkpoint 5ef9f85 and the new desktop package have matching ABI v12. Measured desktop throughput after the kernel change was 89,039 TPS on PrimeSieve and 87,156 TPS on Factorial69. A later Factorial69 window reached 84,282 TPS after three million warm-up frames. The headless comparison of that same later state reached 100,753 SPS. The outstanding target is sustained 100K on the desktop, followed by further gains.

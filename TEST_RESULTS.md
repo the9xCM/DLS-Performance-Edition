@@ -361,3 +361,15 @@ Three alternating rounds used the same real programs and stimulus. Each loaded r
 Portable and PGO builds passed 14,658 stock snapshots per backend and the 470-snapshot directed fault test. Both genuine program images matched the six stock full-state checkpoints. The local C probe also matched generic replay across readiness, dirtiness, feedback, contention, a partial ROM fault, eager fallback, replanning and the three possible competing-writer exclusions. Run it from the repo root with gcc -std=c11 -O2 -Wall -Wextra -Werror native/dls_stable_fanout_probe.c -o build/native/dls_stable_fanout_probe.exe.
 
 The express direct-store variant used the same proof to bypass destination reads when the NAND output changed. It lost 4.16% on TTA32-DC versus the selected combined kernel, with PrimeSieve essentially flat (+0.12%). The extra lowering remains in scratch.
+
+## Stable fanout in actual Unity
+
+The traced Unity player used the same graphics and audio timing on both sides, an absolute deadline, a 130K cap, and the untouched native ABI. Each timed window executed 819,200 native frames and retired 2,276 instructions. All frames used one native call each, with zero skips, fallback frames, logical advances or stepping allocations. Full final states matched the geometry player for all three pairs. The later Factorial69 case also matched the full standalone snapshot using the selected DLL.
+
+| Loaded program and window | Geometry desktop SPS | Stable fanout desktop SPS |
+| --- | ---: | ---: |
+| PrimeSieve768, after 2,000 warm-up frames | 71,022.7 | 89,039.1 |
+| Factorial69, after 2,000 warm-up frames | 70,937.1 | 87,156.2 |
+| Factorial69, after 3,000,000 warm-up frames | 71,452.0 | 84,282.4 |
+
+The later Factorial69 headless sample reached 100,752.6 SPS with the same native DLL and matched audio timing and stimuli. The program RAM and full final simulation state matched the Unity trace. The timing instrument separates core and bridge time from pacing and visual synchronization. The later case evaluated 319,397,282 gates in both versions. The new kernel's later desktop sample spent 9,148 ms inside the core call including native evaluation, 26 ms waiting for the bridge lock, 48 ms pacing, and 45 ms on visualization synchronization out of 9,720 ms wall time. These are single long paired desktop windows and independent headless comparisons, with the original three-run desktop baseline tables above.
