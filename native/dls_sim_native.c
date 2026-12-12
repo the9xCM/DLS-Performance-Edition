@@ -6,7 +6,8 @@
 #define SINGLE_BIT UINT32_C(0x00010001)
 #define NAND_STABLE UINT32_C(0x40000000)
 #define NAND_FANOUT_PROVEN UINT32_C(0x20000000)
-#define NAND_INPUT_SLOT UINT32_C(0x1fffffff)
+#define NAND_PAIR_HEAD UINT32_C(0x10000000)
+#define NAND_INPUT_SLOT UINT32_C(0x0fffffff)
 
 enum { INPUTS, BUILTIN, OUTPUTS };
 enum { READY_UNPLANNED, READY_EAGER, READY_REPLAY };
@@ -511,6 +512,31 @@ static void plan_fused_nands(scalar_context *ctx)
     }
 }
 
+/* Keep each pair in one replay span. Both operations still occupy their
+ * original schedule indices for eager replay and fault-prefix restoration. */
+static void plan_nand_pairs(scalar_context *ctx)
+{
+    if (ctx->group_count == 0) return;
+    int32_t group = 0;
+    int32_t end = 0;
+    for (int32_t i = 0; i < ctx->schedule_count; i++) {
+        if (i == end) {
+            if (group == ctx->group_count) end = ctx->schedule_count;
+            else if (i < ctx->groups[group].start) end = ctx->groups[group].start;
+            else end = ctx->groups[group++].end;
+        }
+        if (i + 1 >= end) continue;
+        scalar_operation *first = &ctx->schedule[i];
+        const scalar_operation *second = first + 1;
+        if (first->kind >= 0 || second->kind >= 0
+            || ((uint32_t)first->kind & (uint32_t)second->kind & NAND_STABLE) == 0
+            || (first->chip >> 6) != (second->chip >> 6))
+            continue;
+        first->kind += (int32_t)NAND_PAIR_HEAD;
+        i++;
+    }
+}
+
 /* On an ordinary frame, the fixed schedule makes readiness independent of signals.
  * Keep eager handling if a non-reset owner can accumulate readiness across frames. */
 static void plan_readiness(scalar_context *ctx)
@@ -556,6 +582,7 @@ static void plan_readiness(scalar_context *ctx)
     ctx->ready_plan = READY_REPLAY;
     plan_groups(ctx);
     plan_fused_nands(ctx);
+    plan_nand_pairs(ctx);
 }
 
 static void restore_ready_prefix(scalar_context *ctx, int32_t completed)
@@ -610,6 +637,19 @@ static inline int32_t replay_span(scalar_context *ctx, int32_t start, int32_t en
     for (int32_t i = start; i < end; i++) {
         scalar_operation op = ctx->schedule[i];
         if (lazy_ready && op.kind < 0) {
+            if (watch_groups && ((uint32_t)op.kind & NAND_PAIR_HEAD) != 0 && i + 1 < end) {
+                scalar_operation second = ctx->schedule[i + 1];
+                uint32_t proven = (uint32_t)op.kind & (uint32_t)second.kind & NAND_FANOUT_PROVEN;
+                uint64_t dirty = (UINT64_C(1) << (op.chip & 63)) | (UINT64_C(1) << (second.chip & 63));
+                /* A proven clean first NAND performs no writes and therefore
+                 * cannot dirty the second NAND, even if their pins connect. */
+                if (!proven || (ctx->ir.l0_dirty[op.chip >> 6] & dirty) != 0) {
+                    replay_fused_nand(ctx, op, &ctx->schedule[i].kind, watch_groups);
+                    replay_fused_nand(ctx, second, &ctx->schedule[i + 1].kind, watch_groups);
+                }
+                i++;
+                continue;
+            }
             replay_fused_nand(ctx, op, &ctx->schedule[i].kind, watch_groups);
             continue;
         }

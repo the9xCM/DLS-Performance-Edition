@@ -118,3 +118,7 @@ Engine checkpoint 5ef9f85 and the new desktop package have matching ABI v12. Mea
 ## Native memory campaign baseline
 
 Resume from the portable StableFanout engine and ordinary VisualFix player above. The separate instrumentation player in C:/Users/NTCommander/Documents/Codex/dls-campaign/VisualFix-NativeTimingTrace-Dec12 measured 89% of loaded Unity wall time inside C. The access probe and its validated snapshots are in work/dls-dec12-memory-probe. The regional one-route encoding is a scratch trial. Hot/cold schedule and ordered NAND superoperation candidates are isolated for paired measurement.
+
+## Ordered stable NAND pairs
+
+The ABI v12 pair kernel groups adjacent proven-stable NANDs that share a dirty word and replay span. It checks both dirty bits before entering either operation. Active and unproven pairs execute both original operations in order. The desktop trace using this kernel reached 92,585 TPS on PrimeSieve768 and 94,311 TPS on Factorial69, with full state matching the previous player. The trace player is C:/Users/NTCommander/Documents/Codex/dls-campaign/VisualFix-Native-OrderedNandPair-Dec12. The ordinary player remains the preserved StableFanout package until the final native candidate is selected and built.

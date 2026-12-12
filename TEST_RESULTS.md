@@ -383,3 +383,22 @@ A separate portable probe sampled 632 ordinary native frames on each matched hea
 Per-operation packing of a fused NAND's single route embedded target and owner directly in its otherwise redundant count field. It preserved eager fallback and fault repair, passed focused and directed development checks, and gained 2.69% on loaded PrimeSieve and 1.09% on Factorial69 in three paired rounds. TTA32-DC lost 2.41%, so the sampled implementation remains in scratch. Earlier global packing lost 5.78% on TTA32-DC. Moving that format choice to frame dispatch flattened the loaded gains and lost 7.11% on TTA32-DC.
 
 The prior Unity input-publication trial trimmed 16–26 ms of bridge overhead per 409,600 frames. PrimeSieve had effectively flat median paired throughput, and Factorial69 was faster in two of three pairs. The ordinary host remains unchanged. Earlier tuned GCC trials left the portable default intact.
+
+## Ordered NAND superoperation, LUT and hot-schedule trials
+
+The live structural probe found 2,638 disjoint eligible pairs among 7,821 loaded PrimeSieve operations and 4,981 among 13,110 TTA32-DC operations. It found 1,219 and 2,809 adjacent sole-link LUT candidates, respectively. Those are plan counts, not runtime skip totals.
+
+| Workload | Stable fanout PGO SPS | Ordered pair PGO SPS | Median paired change |
+| --- | ---: | ---: | ---: |
+| PrimeSieve768 | 100,250.7 | 107,532.9 | +8.04% |
+| Factorial69 | 100,152.8 | 107,527.2 | +7.07% |
+| TTA32-DC steady | 75,775 | 78,862 | +4.20% |
+| TTA32-SC steady | 154,761 | 154,647 | −0.07% |
+| MEM-256 switching | 92,776 | 105,785 | +12.98% |
+| RAM-sync switching | 8,281 | 8,871 | +7.85% |
+| ALU-8 dense | 191,782 | 208,621 | +8.14% |
+| ALU-8 switching | 2,178,355 | 2,151,966 | −1.64% |
+
+The eight-row LUT matched its focused and directed stock comparisons. It fills the first NAND's output and delivers the intervening input before testing the second NAND's dirty state. It gained 0.70% on loaded PrimeSieve and lost 7.87% on switching ALU-8 and 4.85% on steady TTA32-SC, so it stays in scratch. An eight-byte hot/cold schedule split also passed directed checks, but was 1.08% slower on both loaded programs and 4.13% slower on MEM-256.
+
+Portable and PGO pairs both matched 14,658 stock snapshots per backend and the 470-snapshot dirty/fault extension. The C probe matched original-order replay across a fault after a paired prefix and the sole-writer exclusions. Both real images matched the six complete stock checkpoints after verified load and real instruction progress. A separate Unity pair measured 92,585 vs 85,943 TPS for PrimeSieve and 94,311 vs 86,659 for Factorial69. All 819,200 frames in each window ran natively in 819,200 calls, retired 2,276 instructions, and had zero fallback, skipped or logically advanced frames and zero timed-thread allocations. Both full final states matched.

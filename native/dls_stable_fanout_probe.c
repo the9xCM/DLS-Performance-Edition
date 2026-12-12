@@ -11,6 +11,7 @@ enum { NO_OTHER_WRITE, SOURCE_ARRIVAL, ROOT_INJECTION, BUILTIN_ASSIGNMENT };
 typedef struct {
     scalar_context ctx;
     scalar_operation schedule[4];
+    scalar_group group;
     uint32_t slots[11];
     uint8_t ready_events[4];
     int32_t targets[4], replay_sources[4];
@@ -19,7 +20,7 @@ typedef struct {
     scalar_arrival arrivals[11];
 } fixture;
 
-static void configure(fixture *f, int other_write)
+static void configure(fixture *f, int other_write, int chain_pair)
 {
     static const scalar_pin pins[11] = {
         {10, 1, 1, 1}, {11, 1, 1, 0}, {12, 1, 1, 0},
@@ -50,6 +51,7 @@ static void configure(fixture *f, int other_write)
     memset(f, 0, sizeof(*f));
     memcpy(f->schedule, schedule, sizeof(schedule));
     memcpy(f->targets, targets, sizeof(targets));
+    if (chain_pair) f->targets[0] = 4;
     memcpy(f->slots, signals, sizeof(signals));
     if (other_write == SOURCE_ARRIVAL) f->targets[0] = 2;
     if (other_write == ROOT_INJECTION) f->targets[2] = 10;
@@ -63,7 +65,7 @@ static void configure(fixture *f, int other_write)
         .arrivals = f->arrivals, .pure = pure, .route_sources = sources, .schedule_count = 4,
         .chip_count = 4, .edge_count = 4, .memory = memory, .ready_final = f->ready_final,
         .ready_counts = f->ready_counts, .ready_events = f->ready_events, .replay_sources = f->replay_sources,
-        .group_watch = f->group_watch, .chips = chips
+        .group_watch = f->group_watch, .groups = &f->group, .chips = chips
     };
     plan_readiness(&f->ctx);
     assert(f->ctx.ready_plan == READY_REPLAY);
@@ -74,8 +76,8 @@ static void configure(fixture *f, int other_write)
 static int verify(int other_write)
 {
     fixture a, b;
-    configure(&a, other_write);
-    configure(&b, other_write);
+    configure(&a, other_write, 0);
+    configure(&b, other_write, 0);
     uint32_t tag = (uint32_t)a.schedule[1].kind;
     int eligible = other_write == NO_OTHER_WRITE;
     if (a.schedule[1].kind >= 0 || ((tag & TEST_STABLE) != 0) != eligible || (tag & TEST_PROVEN) != 0) {
@@ -117,10 +119,52 @@ static int verify(int other_write)
     return 1;
 }
 
+static void verify_pair(void)
+{
+    fixture paired, base;
+    configure(&paired, NO_OTHER_WRITE, 1);
+    configure(&base, NO_OTHER_WRITE, 1);
+    paired.group = base.group = (scalar_group){0, 4};
+    paired.ctx.group_count = base.ctx.group_count = 1;
+    plan_nand_pairs(&paired.ctx);
+    assert(((uint32_t)paired.schedule[1].kind & NAND_PAIR_HEAD) != 0);
+
+    for (int32_t frame = 1; frame <= 7; frame++) {
+        paired.ctx.ir.simulation_frame = base.ctx.ir.simulation_frame = frame;
+        paired.ctx.ir.pcg_state = base.ctx.ir.pcg_state = (uint32_t)frame;
+        paired.ctx.group_dirty |= 1;
+        base.ctx.group_dirty |= 1;
+        paired.slots[6] = base.slots[6] = frame == 4;
+        paired.slots[10] = base.slots[10] = frame < 5;
+        if (frame == 6) {
+            paired.slots[1] = base.slots[1] = 1;
+            mark(&paired.ctx, 1);
+            mark(&base.ctx, 1);
+        }
+        if (frame == 3) {
+            assert((paired.l0_dirty[0] & 6) == 0);
+            assert(((uint32_t)paired.schedule[1].kind & (uint32_t)paired.schedule[2].kind & NAND_FANOUT_PROVEN) != 0);
+        }
+        int complete = replay_frame(&paired.ctx, 1, 1);
+        assert(complete == (frame != 4));
+        assert(complete == replay_frame(&base.ctx, 1, 1));
+        materialize_pending_arrivals(&paired.ctx);
+        materialize_pending_arrivals(&base.ctx);
+        assert(memcmp(paired.slots, base.slots, sizeof(paired.slots)) == 0);
+        assert(memcmp(paired.ready, base.ready, sizeof(paired.ready)) == 0);
+        assert(memcmp(paired.arrivals, base.arrivals, sizeof(paired.arrivals)) == 0);
+        assert(paired.ctx.group_dirty == base.ctx.group_dirty);
+        assert(paired.l0_dirty[0] == base.l0_dirty[0] && paired.l1_summary[0] == base.l1_summary[0]);
+        assert(paired.ctx.ir.gate_evaluations == base.ctx.ir.gate_evaluations);
+        assert(paired.ctx.ir.pcg_state == base.ctx.ir.pcg_state && paired.ctx.ir.pcg_bool_calls == base.ctx.ir.pcg_bool_calls);
+    }
+}
+
 int main(void)
 {
     for (int other_write = NO_OTHER_WRITE; other_write <= BUILTIN_ASSIGNMENT; other_write++)
         if (!verify(other_write)) return 1;
-    puts("[DEV DIAGNOSTIC] Stable fanout matched generic replay through a ROM fault, eager fallback, and every excluded writer.");
+    verify_pair();
+    puts("[DEV DIAGNOSTIC] Stable fanout and ordered NAND pairing matched through a ROM fault, eager fallback, and every excluded writer.");
     return 0;
 }
