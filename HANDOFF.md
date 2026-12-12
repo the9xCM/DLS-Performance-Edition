@@ -114,3 +114,7 @@ Paired headless medians exceeded 100,000 SPS on PrimeSieve768 and Factorial69 at
 The current ordinary desktop player is C:/Users/NTCommander/Documents/Codex/dls-campaign/VisualFix-PacedStable-Dec12/DigitalLogicSimulator.exe, from VisualFix commit 3f4c9fd. The package was compared file by file with the deadline-paced geometry player. Its verified native plugin is the sole changed file. The earlier player, source, and recovery bundles remain available. Diagnostic source b38b6e9 adds a variable warm-up window and can reproduce the actual Unity comparisons with the recorded loader and DLL.
 
 Engine checkpoint 5ef9f85 and the new desktop package have matching ABI v12. Measured desktop throughput after the kernel change was 89,039 TPS on PrimeSieve and 87,156 TPS on Factorial69. A later Factorial69 window reached 84,282 TPS after three million warm-up frames. The headless comparison of that same later state reached 100,753 SPS. The outstanding target is sustained 100K on the desktop, followed by further gains.
+
+## Native memory campaign baseline
+
+Resume from the portable StableFanout engine and ordinary VisualFix player above. The separate instrumentation player in C:/Users/NTCommander/Documents/Codex/dls-campaign/VisualFix-NativeTimingTrace-Dec12 measured 89% of loaded Unity wall time inside C. The access probe and its validated snapshots are in work/dls-dec12-memory-probe. The regional one-route encoding is a scratch trial. Hot/cold schedule and ordered NAND superoperation candidates are isolated for paired measurement.

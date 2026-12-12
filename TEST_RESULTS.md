@@ -373,3 +373,13 @@ The traced Unity player used the same graphics and audio timing on both sides, a
 | Factorial69, after 3,000,000 warm-up frames | 71,452.0 | 84,282.4 |
 
 The later Factorial69 headless sample reached 100,752.6 SPS with the same native DLL and matched audio timing and stimuli. The program RAM and full final simulation state matched the Unity trace. The timing instrument separates core and bridge time from pacing and visual synchronization. The later case evaluated 319,397,282 gates in both versions. The new kernel's later desktop sample spent 9,148 ms inside the core call including native evaluation, 26 ms waiting for the bridge lock, 48 ms pacing, and 45 ms on visualization synchronization out of 9,720 ms wall time. These are single long paired desktop windows and independent headless comparisons, with the original three-run desktop baseline tables above.
+
+## Native time and replay memory access
+
+The boundary-instrumented DLL ran 819,200 real frames per loaded Unity trace and matched the uninstrumented full final snapshots. It counted 8,192 native reorder calls. PrimeSieve used 8,254 ms inside C out of 9,256 ms wall time, and Factorial69 used 8,497 out of 9,508 ms. Total throughput with instrumentation was 88,506 and 86,163 TPS, respectively. C time includes both instruction and memory work.
+
+A separate portable probe sampled 632 ordinary native frames on each matched headless trace. PrimeSieve touched a mean of 588 distinct schedule lines, 632 signal lines, 727 combined replay/source and target lines, 109 pin lines and 62 watch lines at the instrumented replay sites. The observed addresses span about 146 KiB per sampled frame across the nine measured buffers. Factorial69 was similar. The probe includes neither hardware cache misses nor all accesses outside replay. Use the separately measured throughput runs for comparisons.
+
+Per-operation packing of a fused NAND's single route embedded target and owner directly in its otherwise redundant count field. It preserved eager fallback and fault repair, passed focused and directed development checks, and gained 2.69% on loaded PrimeSieve and 1.09% on Factorial69 in three paired rounds. TTA32-DC lost 2.41%, so the sampled implementation remains in scratch. Earlier global packing lost 5.78% on TTA32-DC. Moving that format choice to frame dispatch flattened the loaded gains and lost 7.11% on TTA32-DC.
+
+The prior Unity input-publication trial trimmed 16–26 ms of bridge overhead per 409,600 frames. PrimeSieve had effectively flat median paired throughput, and Factorial69 was faster in two of three pairs. The ordinary host remains unchanged. Earlier tuned GCC trials left the portable default intact.
