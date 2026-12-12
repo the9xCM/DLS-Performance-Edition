@@ -57,3 +57,9 @@ The December 11 campaign captures the VisualFix baseline separately from the use
 ## Dirty schedule checkpoint
 
 Portable scalar native ABI v12 adds dirty groups to fixed-order replay. Both portable and profiled DLLs passed the stock differential suite, and a directed two-seed diagnostic compared 470 snapshots including an actual fault after clean-span elision. The headless metrics now include elided schedule operations alongside evaluated gates, actual native calls and frame counts.
+
+## Ordered replay and desktop checkpoint
+
+The ordered NAND-pair variant passed portable and PGO standalone development checks and a fresh ordinary Unity build. Loaded early and late program states matched across the retained engine and prior native player. HANDOFF.md identifies the matching artifacts and TEST_RESULTS.md contains the measured frame, allocation and throughput evidence. Independent qualification remains separate.
+
+ABI v13 adds a four-byte dirty owner index per logical slot and removes the pin metadata and pure flag loads from changed-target marking. The matched ordinary Unity player and exact portable/PGO diagnostic results are in HANDOFF.md and TEST_RESULTS.md. The pinned oracle, reference and managed fallback paths remain the compatibility baseline.

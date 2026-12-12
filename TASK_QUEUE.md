@@ -78,3 +78,9 @@ The pinned upstream simulator remains the oracle. Preserve independent qualifica
 1. Use the deadline-paced player and span-sized native kernel as the next selected baseline. Use the causal timing probe to compare later, denser phases of genuine Factorial69 and PrimeSieve768.
 2. Complete portable and profiled fused NAND and stable fanout comparisons. Exercise dense and fault fixtures and keep only representative improvements. Continue toward exact compiled straight-line spans with measured dispatch and locality savings.
 3. Measure sustained loaded desktop throughput against the 100K and longer-term targets. Keep independent desktop qualification and full SHA circuit completion separate from development results.
+
+## Ordered replay continuation
+
+1. Resume at the latest verified ordinary Unity player and matching kernel in HANDOFF.md. Keep the paired loaded windows and dense/sparse workload matrix as acceptance evidence for development changes.
+2. Measure dirty-group coverage and destination metadata access before choosing the next region encoding. Keep any wide fallback local to affected operations. Preserve the unmodified eager and fault-recovery semantics.
+3. Prototype circuit-specific regular blocks with local shape and dispatch proofs. Keep full-state equivalence and actual desktop performance as gates for promotion.

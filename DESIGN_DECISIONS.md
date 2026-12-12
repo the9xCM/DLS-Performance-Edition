@@ -121,3 +121,11 @@ The desktop worker maintains a monotonic deadline at its configured frequency. I
 The ordinary fixed-order planner recognizes pure NANDs with adjacent packed inputs and output and only deferred single-arrival routes from that output. It uses the existing schedule kind field to carry the input slot and two flags. It can mark a fanout stable only when the NAND output has no scheduled arrival and targets have no injected root value or builtin output assignment. Since every target has exactly one scheduled arrival, the first real delivery establishes equality. If a later NAND retains the same output, each target remains equal and its deferred arrival metadata still derives from the schedule. Dirty gate accounting remains exact.
 
 The native reorder and eager paths use the existing evaluator and route order. A NAND operation is indivisible with respect to native faults. Planning replaces tags when the order changes. The partial-frame prefix uses the original logical order and routes, including the erased deliveries, to recover readiness and arrival state. No new storage maps, codegen ABI or data-format changes are required.
+
+## Paired NAND replay
+
+Two adjacent stable NANDs in one replay span can share a dirty-word check. Both fanouts need an executed delivery to establish their writer proof. A clean first NAND does not write, so no update can make the second dirty between the shared check and its original position. Active pairs execute in the original order and retain both logical indices for fault-prefix recovery. The eight-row LUT and unconditional longer runs were rejected on representative switching workloads.
+
+## Hot dirty-owner metadata
+
+Dirty marking uses an immutable per-slot map of pure consumer owners. A negative entry means the exact previous pure check would do no work. Pin IDs, parent identity and readiness stay with the original cold metadata. Each topology setup derives the table from current IR and accounts for the added storage. Bumping the scalar companion ABI keeps stale native and managed binaries from mixing. Existing persistent artifacts continue to contain only the original pin, gate and route fields.

@@ -64,6 +64,7 @@ typedef struct {
     int32_t group_sample_frames;
     int64_t grouped_operations_avoided;
     int32_t group_sample_elided;
+    const int32_t *dirty_owners;
 } scalar_context;
 
 SIZE(scalar_operation, 16);
@@ -72,7 +73,7 @@ SIZE(scalar_arrival, 16);
 SIZE(scalar_memory, 8);
 SIZE(scalar_chip, 48);
 SIZE(scalar_group, 8);
-SIZE(scalar_context, 536);
+SIZE(scalar_context, 544);
 OFFSET(scalar_context, schedule, 296);
 OFFSET(scalar_context, frame_seeds, 344);
 OFFSET(scalar_context, schedule_count, 360);
@@ -90,6 +91,7 @@ OFFSET(scalar_context, pending_frame, 484);
 OFFSET(scalar_context, group_watch, 488);
 OFFSET(scalar_context, grouped_operations_avoided, 520);
 OFFSET(scalar_context, group_sample_elided, 528);
+OFFSET(scalar_context, dirty_owners, 536);
 OFFSET(scalar_context, buzzer_note_count, 432);
 
 #ifdef DLS_ZEN3_BUILD
@@ -104,7 +106,7 @@ EXPORT uint32_t dls_scalar_contract(void)
         !__builtin_cpu_supports("popcnt"))
         return 0;
 #endif
-    return ((uint32_t)DLS_IR_ABI_REVISION << 24) | (12u << 16) | (uint32_t)sizeof(scalar_context);
+    return ((uint32_t)DLS_IR_ABI_REVISION << 24) | (13u << 16) | (uint32_t)sizeof(scalar_context);
 }
 
 static inline int random_bool(ir_context *ir)
@@ -116,9 +118,10 @@ static inline int random_bool(ir_context *ir)
     return ((word >> 22) ^ word) < UINT32_C(2147483647);
 }
 
-static inline void mark(scalar_context *ctx, int32_t chip)
+static inline void mark_target(scalar_context *ctx, int32_t target)
 {
-    if (!ctx->pure[chip]) return;
+    int32_t chip = ctx->dirty_owners[target];
+    if (chip < 0) return;
     int32_t word = chip >> 6;
     ctx->ir.l0_dirty[word] |= UINT64_C(1) << (chip & 63);
     ctx->ir.l1_summary[word >> 6] |= UINT64_C(1) << (word & 63);
@@ -166,7 +169,7 @@ static inline void propagate(scalar_context *ctx, int32_t start, int32_t count, 
             uint32_t incoming = ir->slots[~source];
             if (incoming != ir->slots[target]) {
                 ir->slots[target] = incoming;
-                mark(ctx, ctx->pins[target].owner);
+                mark_target(ctx, target);
                 if (watch_groups) ctx->group_dirty |= ctx->group_watch[target];
             }
             continue;
@@ -188,13 +191,15 @@ static inline void propagate(scalar_context *ctx, int32_t start, int32_t count, 
         }
         arrival->frame = ir->simulation_frame;
         arrival->count = arrived + 1;
-        scalar_pin pin = ctx->pins[target];
         if (incoming != previous) {
             ir->slots[target] = incoming;
-            mark(ctx, pin.owner);
+            mark_target(ctx, target);
             if (watch_groups) ctx->group_dirty |= ctx->group_watch[target];
         }
-        if (track_ready && arrival->count == pin.ready_after) ctx->ready[pin.owner]++;
+        if (track_ready) {
+            const scalar_pin *pin = &ctx->pins[target];
+            if (arrival->count == pin->ready_after) ctx->ready[pin->owner]++;
+        }
     }
 }
 
@@ -624,7 +629,7 @@ static inline void replay_fused_nand(scalar_context *ctx, scalar_operation op, i
         int32_t target = ir->aux_slots[edge];
         if (value != slots[target]) {
             slots[target] = value;
-            mark(ctx, ctx->pins[target].owner);
+            mark_target(ctx, target);
             if (watch_groups) ctx->group_dirty |= ctx->group_watch[target];
         }
     }

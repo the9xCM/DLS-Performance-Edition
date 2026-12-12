@@ -402,3 +402,61 @@ The live structural probe found 2,638 disjoint eligible pairs among 7,821 loaded
 The eight-row LUT matched its focused and directed stock comparisons. It fills the first NAND's output and delivers the intervening input before testing the second NAND's dirty state. It gained 0.70% on loaded PrimeSieve and lost 7.87% on switching ALU-8 and 4.85% on steady TTA32-SC, so it stays in scratch. An eight-byte hot/cold schedule split also passed directed checks, but was 1.08% slower on both loaded programs and 4.13% slower on MEM-256.
 
 Portable and PGO pairs both matched 14,658 stock snapshots per backend and the 470-snapshot dirty/fault extension. The C probe matched original-order replay across a fault after a paired prefix and the sole-writer exclusions. Both real images matched the six complete stock checkpoints after verified load and real instruction progress. A separate Unity pair measured 92,585 vs 85,943 TPS for PrimeSieve and 94,311 vs 86,659 for Factorial69. All 819,200 frames in each window ran natively in 819,200 calls, retired 2,276 instructions, and had zero fallback, skipped or logically advanced frames and zero timed-thread allocations. Both full final states matched.
+
+## Ordered-pair ordinary Unity build and further replay trials
+
+The licensed Unity editor built the ordinary Windows player successfully. The player executable hashes to 6EB993483ACB1E0B63BC377F884CF1B7417C2F0F9726EE47296485BCB1B8D02E. Its bundled native DLL hashes to B52BEEE172E5E50CBAC771B35D6ABB6DE1AAE0FF4E09FB5144F9559D3D33A2B7, matching the loaded paired traces. On an isolated copy the normal player compiled SUBLEQ-16 Complete as NativeScalar, rendered 100 bound chips through DirectIR, advanced the debugger counter from 0 to 1, resumed, and shut down without an exception or a ComputeBuffer warning. The smoke log is ordered-nand-dec12-player.log in the campaign folder. This UI smoke used an unprogrammed circuit. The two loaded comparisons above supply program throughput and state checks.
+
+Further three-round paired headless results on Zen 3 follow. Percentages are median paired changes. All workloads kept native execution without fallback, advances, skipped frames or step allocations. Timing smoke digests and counters were stable. Directed and focused development checks are recorded separately from performance.
+
+| Scratch candidate | PrimeSieve768 | Factorial69 | TTA32-DC | ALU-8 dense | MEM-256 | Decision |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Four-byte hot tags vs StableFanout | +0.85% | −2.11% | +3.88% | −3.36% | +1.25% | Reject. Switching ALU-8 also lost 5.35%. |
+| Clean NAND runs vs ordered pairs | +3.70% | +3.75% | +8.88% | −4.85% | −2.21% | Reject the common path. |
+| Pair-first runs vs ordered pairs | +3.04% | +5.18% | +10.35% | −9.87% | +8.67% | Reject the common path. |
+| Proven delivery-only fanout vs ordered pairs | −0.33% | +0.86% | +0.91% | +0.39% | −2.99% | Reject. |
+| Direct writes to proved single-writer NAND targets | −0.24% | −1.34% | −1.38% | −1.92% | −10.98% | Reject at throughput screen. |
+| Consult exact dirty word first and update summary on zero transitions | +1.93% | −0.82% | −2.36% | +2.79% | +0.64% | Reject at throughput screen. |
+
+The four-byte tag, both run candidates, and delivery-only shortcut passed focused or directed stock development diagnostics before rejection. The write and dirty-word candidates stopped at the performance screen. Raw runs and isolated artifacts are under work/dls-dec12-cold-and-runs*, work/dls-dec12-adaptive-runs-delivery*, work/dls-dec12-proven-write*, and work/dls-dec12-dirty-word*. Instruction and modeled memory work both changed across these trials. The throughput figures do not isolate a physical cache-miss cost.
+
+An additional adaptive build kept the packed run decoder in a separate replay loop and selected it after the first eight frames when group sampling elided at least half the schedule. The first instrumented training run crashed because a no-swap reorder reset the selector while leaving packed schedule entries in place. Keeping the selector when the schedule survives fixed training. The repaired build passed the focused run/fault probe and gained 8.48% on TTA32-DC, but lost 2.78% on PrimeSieve, 2.32% on Factorial69, and 15.22% on dense ALU-8. It remains in work/dls-dec12-separated-runs-source. It stopped before full-suite qualification.
+
+A post-warm-up Factorial69 desktop pair ran 819,200 frames after 3,000,000 warm-up frames and matched full final state. StableFanout reached 87,478.9 TPS and ordered NAND pairs reached 90,618.4 TPS. Each variant made 819,200 native calls, evaluated 319,397,282 gates, retired 2,276 instructions, and recorded zero fallback, skipped or logically advanced frames and zero timed allocations. Raw evidence is in DesktopTrace-Dec12-Results/native-PairLateCheck-desktop.log.
+
+The matching headless late sample ran at 106,575.3 SPS and matched the full Unity snapshot. Two earlier attempts to start the standalone diagnostic suite for the subsequent experiment failed to locate MainTest from the out-of-tree artifact directory. Passing the fixture path and requiring the native backend resolved the runner error.
+
+### Hot route destination ownership
+
+ABI v13 separates immutable dirty-owner indexes from cold pin identity and ready-count information. A table entry is the pure destination chip index or −1. The 4-byte per-slot table is rebuilt with topology and accounted for in retained bytes. Ordered arrival metadata, the eager readiness path, the stock simulator and the compiler cache payload are unchanged.
+
+| Workload | Ordered pair SPS | Hot owner SPS | Median paired change |
+| --- | ---: | ---: | ---: |
+| PrimeSieve768 | 108,681.5 | 113,226.2 | +3.81% |
+| Factorial69 | 108,616.8 | 110,784.2 | +2.00% |
+| TTA32-DC steady | 80,509 | 81,469 | +1.43% |
+| TTA32-SC steady | 154,698 | 160,527 | +4.43% |
+| RAM-sync switching | 9,112 | 9,095 | +0.24% |
+| MEM-256 switching | 109,351 | 111,869 | +1.91% |
+| ALU-8 dense | 210,232 | 228,096 | +9.48% |
+| ALU-8 switching | 2,137,432 | 2,219,941 | +5.06% |
+| BuzzTest switching | 1,296,231 | 1,332,626 | +2.74% |
+
+All candidate samples executed entirely natively with zero skipped or advanced frames and zero timed threading allocations. A single baseline Factorial69 sample recorded 7,952 bytes. Gate and RNG counters matched. Dense ALU retained payload increased by 8,536 bytes for 2,134 slots. The 25,836-slot complete SUBLEQ instance needs 103,344 additional bytes. A replay visit that marks a destination can now use a one-word owner index without loading the pin record and then the pure-gate flag. Throughput and retained payload results do not establish hardware cache-miss rates.
+
+The standalone tools built with zero warnings and errors. Portable and PGO builds each passed 14,658 full stock snapshots per backend and the 470 dirty/fault snapshots. The C replay probe passed and both programmed SUBLEQ images each matched six full stock checkpoints. Timed cases and logs use the isolated data copies listed in HANDOFF.md.
+
+#### Unity desktop comparison and ordinary build
+
+The trace host was built with and without the hot owner ABI on the same UI revision. Both had graphics and audio timing enabled and the optional input cache disabled. The 130,000 target rate and deadline pacer were identical. All four pairs matched full state. Each run executed 819,200 native frames in 819,200 calls, retired 2,276 instructions, and recorded zero fallback, logically advanced or skipped frames and zero timed allocations. PrimeSieve evaluated 317,381,918 gates per window, and Factorial69 evaluated 319,089,554.
+
+| Loaded image | Ordered pair TPS, runs 1 / 2 | Hot owner TPS, runs 1 / 2 |
+| --- | ---: | ---: |
+| PrimeSieve768 | 88,150.5 / 94,490.8 | 95,300.0 / 97,911.9 |
+| Factorial69 | 93,157.8 / 93,425.8 | 95,836.4 / 96,216.7 |
+
+A separate licensed build produced the ordinary VisualFix-HotOwner-Dec12 player with the same verified PGO DLL. The player opened an isolated complete SUBLEQ circuit as NativeScalar, rendered 100 bound chips through DirectIR, paused, stepped from 0 to 1, resumed, rendered an inserted NAND as the 101st bound chip in the isolated copy, and shut down. The player log had no exception or ComputeBuffer warning. An unrelated Windows dialog from the rejected run-decoder diagnostic was visible during this smoke.
+
+#### Dirty-span coverage probe
+
+The existing planner covered 6,402 of 7,821 logical operations on PrimeSieve. TTA32-DC used all 64 bits and left 3,242 eligible operations after the last watched span. RAM-sync also used all 64 bits and left 27,373 eligible operations after its last watched span. PrimeSieve had 17,711 slots watched by one group, 2,839 watched by two, and 5,286 watched by none. These are compile-time membership counts under the ordered-pair plan. They do not measure runtime slot changes or cache behavior.

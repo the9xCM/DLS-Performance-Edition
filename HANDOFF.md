@@ -122,3 +122,17 @@ Resume from the portable StableFanout engine and ordinary VisualFix player above
 ## Ordered stable NAND pairs
 
 The ABI v12 pair kernel groups adjacent proven-stable NANDs that share a dirty word and replay span. It checks both dirty bits before entering either operation. Active and unproven pairs execute both original operations in order. The desktop trace using this kernel reached 92,585 TPS on PrimeSieve768 and 94,311 TPS on Factorial69, with full state matching the previous player. The trace player is C:/Users/NTCommander/Documents/Codex/dls-campaign/VisualFix-Native-OrderedNandPair-Dec12. The ordinary player remains the preserved StableFanout package until the final native candidate is selected and built.
+
+## Rebuilt ordered-pair desktop
+
+Resume with engine 3117745 and staged Unity source e888252 on visualfix-campaign. The licensed Unity 6000.0.46f1 build is C:/Users/NTCommander/Documents/Codex/dls-campaign/VisualFix-OrderedNand-Dec12/DigitalLogicSimulator.exe. Its DLL is the same ABI v12 PGO binary used in the loaded full-state desktop comparisons. The normal player opened the complete CPU from an isolated copy, lit its displays and wires through DirectIR, paused, executed exactly one visible debugger step, resumed, and shut down cleanly. The previous StableFanout player and original recovery bundles are available.
+
+The loaded desktop target remains open. Use work/dls-dec12-adaptive-runs-delivery.log and work/dls-dec12-proven-write.log to resume from the rejected variants without rerunning them. The unresolved optimization question is whether regional specialization can eliminate more replay work while giving dense activity the original path. Caching of circuit-specific code and independent qualification remain open.
+
+The 819,200-frame Factorial69 trace after three million warm-up frames reached 90,618 desktop TPS with the ordered pairs. Retained and previous native players matched full state. The separated run decoder is rejected. Its no-swap reorder fix is in scratch only. The hot owner layout below is now selected.
+
+## Retained hot route owners
+
+Resume with the ABI v13 hot-owner engine and ordinary Unity source b7c537d. The latest player is C:/Users/NTCommander/Documents/Codex/dls-campaign/VisualFix-HotOwner-Dec12/DigitalLogicSimulator.exe. The matched diagnostic source is 80e70e2. The PGO DLL in work/dls-dec12-hot-owner-pgo hashes to 88809D6E3B4CB785E204344D9E38EA99DD21AF1AF34295B65575A26CE99FDFE9. Use the matching ABI v13 host with this DLL. The full prior ordered-pair player and recovery bundles remain available.
+
+Loaded desktop comparison runs reached 95,300–97,912 TPS on PrimeSieve768 and 95,836–96,217 TPS on Factorial69. The fresh ordinary build passed DirectIR, pause, single-step, resume, isolated NAND placement and shutdown checks. The 100K sustained loaded milestone remains open. Group coverage diagnostics are in work/dls-dec12-group-layout-source. Use the coverage evidence to choose a bounded regional planner before attempting another global schedule encoding.

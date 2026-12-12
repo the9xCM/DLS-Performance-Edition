@@ -15,7 +15,7 @@ typedef struct {
     uint32_t slots[11];
     uint8_t ready_events[4];
     int32_t targets[4], replay_sources[4];
-    int32_t ready_counts[11], ready[4], ready_final[4];
+    int32_t ready_counts[11], ready[4], ready_final[4], dirty_owners[11];
     uint64_t l0_dirty[1], l1_summary[1], group_watch[11];
     scalar_arrival arrivals[11];
 } fixture;
@@ -56,6 +56,8 @@ static void configure(fixture *f, int other_write, int chain_pair)
     if (other_write == SOURCE_ARRIVAL) f->targets[0] = 2;
     if (other_write == ROOT_INJECTION) f->targets[2] = 10;
     if (other_write == BUILTIN_ASSIGNMENT) f->targets[2] = 5;
+    for (int32_t slot = 0; slot < 11; slot++)
+        f->dirty_owners[slot] = pure[pins[slot].owner] ? pins[slot].owner : -1;
     f->l0_dirty[0] = 6;
     f->l1_summary[0] = 1;
     f->ctx = (scalar_context){
@@ -65,7 +67,7 @@ static void configure(fixture *f, int other_write, int chain_pair)
         .arrivals = f->arrivals, .pure = pure, .route_sources = sources, .schedule_count = 4,
         .chip_count = 4, .edge_count = 4, .memory = memory, .ready_final = f->ready_final,
         .ready_counts = f->ready_counts, .ready_events = f->ready_events, .replay_sources = f->replay_sources,
-        .group_watch = f->group_watch, .groups = &f->group, .chips = chips
+        .group_watch = f->group_watch, .groups = &f->group, .chips = chips, .dirty_owners = f->dirty_owners
     };
     plan_readiness(&f->ctx);
     assert(f->ctx.ready_plan == READY_REPLAY);
@@ -90,8 +92,8 @@ static int verify(int other_write)
         a.slots[10] = b.slots[10] = (uint32_t)(frame & 1);
         if (frame == 4) {
             a.slots[1] = b.slots[1] = 1;
-            mark(&a.ctx, 1);
-            mark(&b.ctx, 1);
+            mark_target(&a.ctx, 1);
+            mark_target(&b.ctx, 1);
         }
         a.ctx.ir.simulation_frame = b.ctx.ir.simulation_frame = frame;
         a.ctx.ir.pcg_state = b.ctx.ir.pcg_state = (uint32_t)(frame + 17);
@@ -138,8 +140,8 @@ static void verify_pair(void)
         paired.slots[10] = base.slots[10] = frame < 5;
         if (frame == 6) {
             paired.slots[1] = base.slots[1] = 1;
-            mark(&paired.ctx, 1);
-            mark(&base.ctx, 1);
+            mark_target(&paired.ctx, 1);
+            mark_target(&base.ctx, 1);
         }
         if (frame == 3) {
             assert((paired.l0_dirty[0] & 6) == 0);
