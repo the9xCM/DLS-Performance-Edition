@@ -543,3 +543,43 @@ The five uncapped Unity gameplay pairs improved median throughput from 139,542 t
 The 819,200-frame instrumented desktop runs at a 130K target exceeded 100K TPS for both loaded CPU images. PrimeSieve improved from 95,073 to 110,906 TPS, and Factorial69 from 94,345 to 108,355. Each pair matched the complete final state. Each run used 819,200 native calls and zero timed allocations, fallback, skips or logical advances. This is one desktop pair per image and does not measure the 100 ms floors for those images.
 
 Unity 6000.0.46f1 built a fresh ordinary player with the measured PGO DLL. Actual play rendered a ball and both paddles, used NativeScalar and 49 DirectIR bindings, paused, single-stepped and resumed. Shutdown was clean. The isolated play copy only changed creation/save timestamp serialization in ProjectDescription.json. All 156 other files matched the original, including circuits and ROMs. The previous qualified player remains available. Matrices are in work/periodic-reorder-floor-build/paired.log and work/zht93-acquisition/desktop-periodic-fixed-*. Loaded full-state traces are in dls-campaign/DesktopTrace-Dec12-Results/native-PeriodicFixed-desktop.log and adjacent state files.
+
+## Adaptive execution activity profile
+
+The baseline is the proved periodic replay checkpoint d5f63f8. Instrumented builds counted submitted schedule operations, grouped-away operations, entirely clean NAND pairs, visited routes and changed delivery destinations. Pure gate evaluation counts come from uninstrumented diagnostics. Profile figures below are per tick after warm-up. Route visits include ordered and single-driver arrivals. They describe algorithmic work, not physical memory accesses or hardware cache events.
+
+| Workload | Planned / visited ops | Clean paired ops inside visits | Routes / ordered | Changed route targets | Gates evaluated per timed tick |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ZHT93 active | 2,686 / 1,472 | 837 | 1,593 / 69 | 161 | 129.7 |
+| ZHT93 reset, clock stopped | 2,686 / 325 | 133 | 599 / 69 | 4.3 | 27.3 |
+| PrimeSieve768 | 7,821 / 2,312 | 1,020 | 4,094 / 64 | 144 | 387.3 |
+| Factorial69 | 7,821 / 2,317 | 1,022 | 4,102 / 64 | 151 | 389.2 |
+| MEM-256 switching | 5,653 / 4,441 | 1,894 | 4,726 / 272 | 64.6 | 44.5 |
+| TTA32-DC steady | 13,110 / 4,245 | 2,737 | 4,746 / 0 | 0.1 | 455.1 |
+| RAM-sync switching | 50,784 / 43,991 | 16,614 | 52,547 / 2,176 | 511 | 357.1 |
+| ALU-8 dense | 953 / 952 | 3 | 1,379 / 4 | 738 | 234.3 |
+| ALU-8 steady | 953 / 60 | 0 | 121 / 4 | 2.0 | 2.0 |
+| 24 three-NAND feedback rings | 73 / 73 | 0 | 168 / 0 | 96 | 72.0 |
+
+Active ZHT93 changed about as many route targets as either SUBLEQ image, with less than one third as many gates actually evaluated. Clock-stopped ZHT93 still evaluated nonpure built-ins and consumed ordered arrivals. MEM-256 had few actual gate evaluations but many visited operations and comparisons. The dense ALU and NAND rings spent 92% of frames in the existing ungrouped mode. RAM-sync spent 6.3%. These are distinct regimes and call for separate sparse and dense paths. Instrumented profile timings are excluded from throughput decisions. Logs and the counting script are work/adaptive-activity/activity-complete.log and work/summarize-adaptive-activity.py. The first profiling run used an invalid frame count for the SUBLEQ clock half-period. A 65,540-frame run supplied the complete measurements.
+
+### Forward-only self-watch screening
+
+The compiler removed a writer span's own watch for a single-driver route destination when the route is its only writer and every read, including builtin pin reads, is strictly later in the schedule. Other spans still watch that slot. Keeping reads at and before the write preserves feedback, partial visits and pending events. Setup used existing scratch and added no resident tables. An independent code review covered direct host writes, single-arrival publication and fault invalidation.
+
+The initial PGO binary passed 14,658 full stock snapshots per backend, the 470 dirty/fault cases, 572 ZHT93 snapshots per seed (21, 113 and the stock-stalled −71237), and six loaded stock checkpoints per SUBLEQ image. All five timing pairs per case completed natively. The instrumented variant removed about 305 visited operations and 281 route checks per active ZHT93 tick. It removed roughly 74 operations and 133 route checks per PrimeSieve tick, with identical changed-delivery counts. Idle ZHT93, dense ALU and oscillating rings performed the same replay work as the baseline.
+
+| Workload | Baseline → self-watch trial median SPS | Lowest complete 100 ms floor |
+| --- | ---: | ---: |
+| ZHT93 active | 185,523 → 209,263 | 121,740 → 89,940 |
+| ZHT93 clock stopped | 655,390 → 659,481 | 387,290 → 497,380 |
+| PrimeSieve768 | 130,573 → 137,790 | 113,300 → 118,100 |
+| Factorial69 | 128,073 → 135,422 | 94,800 → 99,700 |
+| MEM-256 | 121,043 → 120,477 | 97,920 → 114,560 |
+| RAM-sync | 9,790 → 9,984 | 8,320 → 6,400 |
+| TTA32-DC | 103,500 → 100,274 | 94,080 → 87,680 |
+| ALU-8 dense | 222,937 → 210,629 | Not captured |
+| ALU-8 steady | 4,690,835 → 4,610,995 | Not captured |
+| NAND rings | 2,456,119 → 1,861,851 | 2,328,320 → 1,485,440 |
+
+The first binary is rejected. It improved some medians but lost representative floors and dense and oscillating throughput. Equal replay work on the oscillating workload motivates a separate identical-binary toggle experiment to distinguish the planner transformation from a code-generation effect. The first matrix and logs are in work/adaptive-forward-floor/paired.log and work/adaptive-forward-watch-pgo. No adaptive trial was installed in the ordinary player.

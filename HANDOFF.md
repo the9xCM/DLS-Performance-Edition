@@ -159,3 +159,9 @@ The periodic path reuses ordinary ordered replay only when the dry readiness wal
 
 Independent ZHT93 registration remains with the qualification suite owner. Work/zht93-acquisition/ZHT93-PROVENANCE.md records the original download, checksum, controls and immutable fixture. The two periodic desktop trace directories add raw tick data and matched seed-21 waveform evidence. The author archive stays external and no independent acceptance definitions were edited.
 Unity staging checkpoint 8bb0f34 retains the PGO plugin used by the new ordinary player.
+
+## Adaptive campaign progress
+
+The retained engine remains d5f63f8 and the ordinary Unity player remains VisualFix-PeriodicOrder, source checkpoint 8bb0f34. Start the isolated Pong copy with work/zht93-acquisition/Launch-ZHT93-PeriodicOrder.ps1. The instrumented activity matrix and first adaptive trial are recorded in TEST_RESULTS.md.
+
+The first forward-watch binary is rejected after stock parity and a five-pair floor matrix. The proof removed substantial replay work on active ZHT93 and some on each loaded SUBLEQ image. Dense and feedback workloads regressed despite unchanged replay counts. Work/adaptive-forward-cold-source and work/adaptive-forward-toggle-source isolate the planner into a cold function and allow identical-binary A/B profiling. Neither is selected. Work/adaptive-dense-probe-source and work/adaptive-fixed-arrivals-source stage independent experiments for persistent dense activity and statically marked repeated arrivals. Run the broad gauntlet against the retained DLL. Run full-state and desktop checks only for candidates that pass the performance screen. Independent ZHT93 registration remains pending with its suite owner.
