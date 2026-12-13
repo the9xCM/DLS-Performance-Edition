@@ -63,3 +63,39 @@ Six byte-identical feedback-ring pairs, each 12,582,912 ticks per arm, returned 
 The alternate ABI 13 candidate keeps the retained execution path and changes the cold planner. It proves when a writer span can drop its own slot watch by checking the span's actual read order, including a pure builtin's evaluation before its same-operation output routes. The candidate keeps the same replay path and resident metadata. The matched PGO variant reproduced the retained relative addresses for the ordinary and reorder exports. Its normalized reorder and replay-span instructions matched the retained implementation modulo address operands.
 
 Three same-DLL active ZHT93 pairs gained 17.54% throughput and 13.74% floor by median paired change. TTA32-DC gained 1.52% throughput and had a flat paired floor, with its lowest floor falling from 97,280 to 88,320. Five release-shaped pairs gained 11.13% throughput and 15.95% floor on active ZHT93, 9.79% and 11.16% on Factorial69, and 3.23% and 2.65% on TTA32-DC by median paired change. TTA32 results were order-sensitive and its unpaired median throughput was 105,835 to 104,906 SPS. The result cannot establish a TTA32 performance gain. Candidate development and stock parity passed. This alternative remains isolated pending broader player evidence. Raw data and disassembly comparisons are in `work/forward-watch`.
+
+---
+
+# Native Simulation Core Consolidation
+
+## Release control
+
+The isolated checkout `work/DLS-Native-Core` was cloned from the verified `097dd79` bundle. The Windows player in `outputs/Windows` matches both documented DLL checksums. The original canonical checkout is at `3234360` with a pre-existing dirty handoff and untracked Unity build script.
+
+## Managed boundary profile
+
+Instrumented `RunNative` every 64 native calls against the qualified DLLs. `work/profile-native-boundary.py` preserves the probe, and `work/core-profile/boundary.log` preserves its results. Active ZHT93 spent 0.036 µs in seed and audio setup, 0.092 µs preparing pinned context, 3.940 µs in native invocation and 0.656 µs publishing results. The invocation includes the transient ABI copy and native simulation. MEM-256 spent 0.094 µs setting up an average call of about 29 ticks, so a large per-tick gain from context binding was unlikely. BuzzTest relies on the retained dense ABI and has substantial audio work relative to simulation. Audio timing and stock RNG calls remain in their existing orchestration paths.
+
+## Bound native context
+
+The prototype binds the existing IR arrays once per compiled layout. The same native context retains readiness plans, pending arrivals and adaptive state. Observations materialize the pending arrivals from that context. Rebuild and disposal release the binding. Compact circuits and explicitly disabled worklists keep the retained ABI. Both native DLLs are byte-identical to the previous release.
+
+The initial managed build and development parity passed. Three matched pairs in the same assembly and DLLs produced +2.72% active ZHT93 throughput and +6.89% paired floor, +11.69% and +32.82% idle, +3.77% and +9.53% PrimeSieve, and +0.94% and +0.69% MEM-256. The disabled compact BuzzTest path showed a −2.66% paired floor across the short run. Full qualification must compare with the published host and use longer controls for small dense circuits. Raw evidence is in `work/native-session-screen`.
+
+## Native session commands and periodic batching
+
+Checkpoint `5528c45` submits a compact command to the bound context. Native code owns command initialization, dense/sparse dispatch, deferred arrival publication, and completed-step accounting. A single request can include periodic ticks when the current readiness proof guarantees the stock traversal will consume no order-choice RNG draws. Addressed-memory and audio-bearing execution retain one-tick boundaries for fault and timing semantics. The managed RNG remains the source of frame seeds and order-choice callbacks.
+
+Three paired runs of the same DLL and managed assembly compared the command with the bound legacy entry. MEM-256 calls fell from 9,174 to 4,096 for 262,144 ticks. Switching ALU calls fell from 36,701 to 16,384 for 1,048,576 ticks and gained 3.68% paired throughput. Gate evaluations and elisions stayed identical. Active ZHT93 gained 1.44% paired throughput, idle gained 1.13%, and MEM-256 varied by −0.39% with one lower floor. Dense-to-held recovery stayed at three ticks P99. See `work/native-command-screen`. Native DLL SHA-256 `04DDD3A03A664A8B84E553A722AB955F90C10776845B54D7B22099695B06817A`.
+
+The first Unity staging attempt replaced a shared backend file and removed Unity-only DirectIR extensions. The corrected stage applied only the diff from `097dd79`. All three Windows players built and verified their plugin hashes. The ordinary build rendered Pong from isolated data, showed paused count 0, advanced to exactly 1 with Space, resumed, and exited with code 0. Full stock checks passed, including 4,274 transition comparisons and 105 directed comparisons each in automatic, disabled and forced modes. See `work/native-core-full-parity`, `work/native-core-audit`, and `work/native-core-ordinary-smoke.log`.
+
+Against the actual `097dd79` Windows traces, active ZHT93 measured 181,618 median TPS with a +5.54% paired 100 ms floor. PrimeSieve768 and Factorial69 reached 164,210 and 159,499 TPS, with paired floor gains of 11.52% and 7.73%. Stopped ZHT93 reached 685,517 TPS and gained 41.31% on the paired floor. Two 10,000 TPS capped runs tracked the cap. Every pair matched complete RGB buffers or programmed final state. Both arms kept one invocation per interactive tick.
+
+The full headless matrix kept stock-work counts and three-tick P99 dense-to-held recovery. MEM-256 ended at 284,035 median TPS with +0.69% paired floor. TTA32-DC gained 9.68% paired floor and dense ALU gained 11.36%. RAM-sync lost 0.54% paired throughput and gained 4.88% paired floor. Dense ADDER-8 and BuzzTest kept their retained dense path.
+
+## Feedback-ring floor controls
+
+The 4,194,304-tick release comparison fell 15.92% on paired floor with unchanged gate and call counts. Both releases route the tested 24 compact rings through the same retained dense evaluator. Five 12,582,912-tick pairs with matched candidate managed code and the same dense DLL gained 0.20% on paired throughput and 5.98% on paired floor. One control trial reached a 303,360 TPS minimum, versus 1,717,120 in the worst candidate trial. The median of each arm's individual floors declined in this comparison despite the positive paired median. A five-pair A/A run using byte-identical binaries and toggling the native session setting, which has no effect on these compact rings, measured −0.42% paired throughput and +0.49% paired floor. These long runs recorded 440,404 calls and 905,969,664 gate evaluations per trial with no fallback or timed allocations. Raw evidence is in `work/native-core-rings-long` and `work/native-core-rings-identical`.
+
+Seven additional long pairs compared both complete releases, including the original V2 managed assembly. They measured +1.08% paired throughput and +0.64% paired floor. The candidate's minimum was 1,728,000 against 2,092,160 for V2. The paired floor change was close to the A/A change, and the original short-run loss failed to recur. The complete trace is in `work/native-core-rings-release`. Selected `5528c45` for release with the byte-identical retained dense evaluator and documented the residual uncertainty in individual 100 ms troughs.

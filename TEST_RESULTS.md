@@ -711,3 +711,79 @@ There were zero timed managed allocations in the tiering-disabled and same-manag
 Package `f5302c9` for local use. It passed stock-state, live-edit and fault checks, the complete timed standalone suite and Unity traces of active and clock-stopped ZHT93 and both SUBLEQ programs. The direct retained ABI closes the reproducible dense ADDER and BuzzTest regressions from the earlier candidates. The noisy feedback-ring trough remains visible in the matrix. Its long same-managed comparison returned +0.91% throughput with −2.19% paired floor. The byte-identical control returned +1.58% and −1.91%, with a lower absolute minimum. The measured candidate variation is comparable to the control, and individual windows remain sensitive to host scheduling. The previous qualified player remains available as the release control and recovery build.
 
 Raw standalone and Windows data are in `work/direct-final-headless`, `work/direct-no-tier-floor`, `work/direct-rings-long`, `work/direct-rings-identical-control`, and `work/direct-unity-*`. `EXPERIMENT_LEDGER.md` records rejected binaries and the condition that ruled out each one.
+
+---
+
+# Native Simulation Core Consolidation test results
+
+The control is Schedule Compression V2 at `097dd79`. The candidate implementation is `5528c45`. Unity Windows builds use editor 6000.0.46f1. The standalone solution uses .NET SDK 10.0.400 for its netstandard2.1/C# 9 core. The host is an AMD Ryzen 5 5600.
+
+| Plugin | SHA-256 |
+| --- | --- |
+| Adaptive native plugin | `04DDD3A03A664A8B84E553A722AB955F90C10776845B54D7B22099695B06817A` |
+| Byte-identical retained dense plugin | `38C34FD59AE9809E10F4283E7F2B69AE8DF4269B0CAEFC526390810F40EEB921` |
+
+## Correctness
+
+| Verification | Result |
+| --- | --- |
+| Native proof and .NET Release | Passed. Zero build warnings and errors. Native proof covers stable NAND delivery, carried arrivals, ready-order certification, and fault prefixes. |
+| Stock synthetic and MainTest | 14,008 and 650 full-state snapshots per backend. The development suite includes clock, keyboard, memory, audio, fault recovery, reset and live editing. |
+| Directed dirty and fault cases | 470 stock snapshots across two seeds. |
+| ZHT93 active, stalled, and clock stopped | 572 stock snapshots each for seeds 21, 113 and −71237. Clock-stopped play matched 506 more snapshots. |
+| MEM-256, RAM-sync, TTA32-DC, TTA32-SC | 306 stock snapshots per workload. |
+| PrimeSieve768 and Factorial69 | Six programmed stock checkpoints per image, with verified memory loads and instruction progress. |
+| Dense, held, isolated, and renewed dense modes | 4,274 full-state comparisons matched stock. |
+| Automatic, disabled, and forced policies | 105 full-state comparisons each, including direct output overwrites, unobserved native batches, ordinary and periodic faults, and live topology edits. |
+| Ordinary Windows smoke | Isolated ZHT93 rendered live Pong through DirectIR. The simulation pause screen showed 0, advanced to 1 from a single Space press, and resumed. Shutdown returned exit code 0. |
+
+See `work/native-core-full-parity`, `work/native-core-audit`, and `work/native-core-ordinary-smoke.log`.
+
+## Actual Windows Unity
+
+The control and candidate run the same waveforms and program images on the same host. Median floor uses the lowest complete 100 ms interval from each trial. The lowest floor is the minimum across trials. Paired change is the median of per-pair changes.
+
+| Workload | Pairs | Median TPS | Paired TPS | Median 100 ms floor | Lowest 100 ms floor | Paired floor |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| ZHT93 active, uncapped | 5 | 165,976 to 181,618 | +9.62% | 153,190 to 162,200 | 144,520 to 152,880 | +5.54% |
+| ZHT93 stopped, uncapped | 5 | 500,736 to 685,517 | +38.40% | 453,830 to 630,920 | 349,800 to 600,840 | +41.31% |
+| ZHT93 active, capped at 10,000 TPS | 2 | 10,000 to 10,000 | Flat | 9,995 to 10,000 | 9,990 to 10,000 | +0.05% |
+| PrimeSieve768, uncapped | 3 | 154,380 to 164,210 | +6.23% | 138,880 to 151,680 | 124,160 to 137,600 | +11.52% |
+| Factorial69, uncapped | 3 | 151,385 to 159,499 | +5.36% | 132,480 to 142,720 | 128,000 to 140,800 | +7.73% |
+
+Each active, stopped and capped pair matched 197, 978 and 99 complete RGB buffers, respectively. The loaded pairs matched full final state and retired 2,276 instructions per arm. Each evaluated 819,200 native ticks. Unity gameplay and both loaded programs continue to use one native command per interactive tick. Median recorded core time per tick fell from 5.845 to 5.449 µs on PrimeSieve768 and from 5.947 to 5.613 µs on Factorial69. The historical V2 medians were 167,588, 149,663 and 151,606 TPS for the three active workloads. The table uses fresh controls measured alongside the candidate.
+
+## Standalone headless
+
+Five pairs used the qualified V2 managed core and both V2 DLLs as the control. Each round alternated arm order. Rate and window statistics below are headless measurements.
+
+| Workload | Median TPS | Paired TPS | Median 100 ms floor | Lowest 100 ms floor | Paired floor |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ZHT93 active | 230,336 to 238,931 | +3.59% | 158,110 to 170,130 | 156,350 to 169,160 | +8.10% |
+| ZHT93 stopped | 830,764 to 940,130 | +12.37% | 557,930 to 755,580 | 546,700 to 716,900 | +34.24% |
+| PrimeSieve768 | 204,369 to 208,659 | +2.11% | 185,300 to 192,800 | 178,800 to 190,100 | +5.72% |
+| Factorial69 | 198,550 to 203,622 | +2.39% | 176,600 to 189,800 | 175,400 to 173,200 | +7.84% |
+| MEM-256 | 282,972 to 284,035 | +0.16% | 277,760 to 280,320 | 265,600 to 264,960 | +0.69% |
+| RAM-sync | 28,297 to 28,143 | −0.54% | 26,240 to 27,520 | 25,600 to 26,880 | +4.88% |
+| TTA32-DC | 287,429 to 296,400 | +3.19% | 257,920 to 282,880 | 240,640 to 247,040 | +9.68% |
+| TTA32-SC | 374,410 to 398,562 | +6.45% | 325,120 to 369,920 | 307,200 to 355,840 | +16.96% |
+| Dense ALU-8 | 229,984 to 238,817 | +3.84% | 196,480 to 215,040 | 190,080 to 207,360 | +11.36% |
+| Steady ALU-8 | 10,002,465 to 11,356,898 | +13.54% | 8,907,520 to 10,690,560 | 8,798,080 to 10,432,000 | +18.57% |
+| Switching ALU-8 | 4,195,719 to 4,484,112 | +7.01% | 3,875,200 to 4,267,520 | 3,660,800 to 4,207,360 | +11.41% |
+| Dense ADDER-8 | 634,860 to 654,515 | +0.26% | 460,160 to 497,280 | 440,320 to 476,800 | +3.62% |
+| ADD-OSC feedback rings, initial | 2,625,673 to 2,533,982 | −3.46% | 2,428,800 to 2,032,000 | 2,288,000 to 1,582,720 | −15.92% |
+| BuzzTest | 1,475,430 to 1,471,867 | +0.10% | 310,400 to 308,480 | 295,040 to 304,640 | +2.06% |
+
+MEM-256 used 4,096 native calls for 262,144 ticks compared with 9,174. RAM-sync used 512 compared with 1,148. Switching ALU used 16,384 compared with 36,701. Gate evaluations and schedule elisions matched. The repeated dense-to-held case recovered at exactly three ticks at P50 and P99 on both arms. Its paired dense and held mean tick times improved by 4.19% and 37.21%. Factorial69 showed intermittent 7,952-byte allocation measurements on both arms. The initial short feedback-ring result triggered longer matched comparisons.
+
+### Feedback-ring follow-up
+
+Each long trial evaluated 12,582,912 ticks, 440,404 native calls and 905,969,664 gate evaluations. The 24 compact rings used the same byte-identical dense evaluator. No trial fell back. Two of the seven full release controls reported 6,192 allocation bytes. All other long trials reported zero.
+
+| Comparison | Pairs | Paired TPS | Median 100 ms floor | Lowest 100 ms floor | Paired floor |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Qualified V2 to candidate, both complete releases | 7 | +1.08% | 2,343,680 to 2,322,560 | 2,092,160 to 1,728,000 | +0.64% |
+| V2 to candidate primary DLL, same managed and dense binaries | 5 | +0.20% | 2,133,120 to 2,008,320 | 303,360 to 1,717,120 | +5.98% |
+| Byte-identical candidate binaries, toggle inert on this path | 5 | −0.42% | 2,420,480 to 2,386,560 | 2,081,920 to 1,950,720 | +0.49% |
+
+The initial 15.92% paired floor loss did not recur. The full release comparison still recorded a lower single worst interval on the candidate, and per-arm minimums moved in both directions across the controlled runs. The release gate uses the matched paired result alongside the retained dense path and the unchanged work counts. Absolute ring troughs remain a measurement uncertainty. Raw paired logs and summaries are in `work/native-core-rings-release`, `work/native-core-rings-long`, and `work/native-core-rings-identical`.
