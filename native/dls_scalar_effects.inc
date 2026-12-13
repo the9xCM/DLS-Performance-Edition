@@ -29,9 +29,12 @@ static inline void propagate(scalar_context *ctx, int32_t start, int32_t count, 
         if (arrived > 0) {
             uint32_t any = incoming | previous;
             uint32_t both = incoming & previous;
-            uint32_t low = (random_bool(ir) ? any : both) & UINT32_C(0xffff);
-            uint32_t floating = any >> 16;
-            incoming = (low & ~floating) | (any & floating) | (both & UINT32_C(0xffff0000));
+            /* Both drivers set a bit unconditionally. With one driver set,
+             * floating bits resolve to OR and driven bits use the stock draw.
+             * The draw only selects low bits, so high flags still use AND. */
+            uint32_t choose_or = 0u - (uint32_t)random_bool(ir);
+            uint32_t select_any = (any >> 16) | (choose_or & UINT32_C(0xffff));
+            incoming = both | (any & select_any);
         }
         if (arrived == 0 || incoming != previous) {
             arrival->source = ctx->pins[source].id;
