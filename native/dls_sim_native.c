@@ -865,6 +865,18 @@ EXPORT int32_t dls_scalar_step(scalar_context *ctx)
     int sparse = can_use_sparse(ctx);
     if (retained_step && !sparse) return retained_step(ctx);
     ir_context *ir = &ctx->ir;
+    if (retained_step && ir->max_steps == 1 && ctx->sparse_policy == SPARSE_ADAPTIVE &&
+        ctx->sparse_state != 2 && ctx->sparse_samples < 2) {
+        /* Interactive players usually request one tick. The retained entry
+         * already validates it and owns planning, seeds and dense sampling. */
+        int64_t before = ir->gate_evaluations;
+        int32_t complete = retained_step(ctx);
+        if (complete > 0) {
+            if (ctx->sparse_retry > 0) ctx->sparse_retry--;
+            record_dense_sample(ctx, before, 1);
+        }
+        return complete;
+    }
     if (ir->max_steps < 1 || ir->max_steps > 99 || ir->simulation_frame < 0 ||
         (ctx->buzzer_notes && ir->max_steps != 1) ||
         ir->simulation_frame % 100 == 0 || ir->max_steps > 100 - ir->simulation_frame % 100 ||

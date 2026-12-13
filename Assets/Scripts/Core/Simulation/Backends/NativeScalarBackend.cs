@@ -25,6 +25,7 @@ namespace DLS.Core.Simulation.Backends
 		const int NativeBatchLimit = 99;
 		const int NativeScalarAbiRevision = 14;
 		const int EagerReadyPlan = 1;
+		const int MinimumWorklistOperations = 128;
 		NativePin[] nativePins;
 		int[] nativeDirtyOwners;
 		int[] nativeGateByChip;
@@ -55,7 +56,7 @@ namespace DLS.Core.Simulation.Backends
 		ulong[] nativeScheduleRequired;
 		int nativeSparseState;
 		int nativeSparsePolicy;
-		int nativeSparseDenseSamples;
+		int nativeSparseSamples;
 		int nativeSparseRetry;
 		int nativeSparseLastGates;
 		int nativeSparseRejectedGates;
@@ -161,7 +162,7 @@ namespace DLS.Core.Simulation.Backends
 			internal ulong* ScheduleRequired;
 			internal int SparseState;
 			internal int SparsePolicy;
-			internal int SparseDenseSamples;
+			internal int SparseSamples;
 			internal int SparseRetry;
 			internal int SparseLastGates;
 			internal int SparseRejectedGates;
@@ -246,7 +247,7 @@ namespace DLS.Core.Simulation.Backends
 			nativeScheduleDirty = null;
 			nativeScheduleRequired = null;
 			nativeSparseState = 0;
-			nativeSparsePolicy = nativeSparseDenseSamples = nativeSparseRetry = nativeSparseRejectedGates = 0;
+			nativeSparsePolicy = nativeSparseSamples = nativeSparseRetry = nativeSparseRejectedGates = 0;
 			nativeSparseLastGates = -1;
 			managedScheduleStale = false;
 			hasAddressedMemory = false;
@@ -283,6 +284,15 @@ namespace DLS.Core.Simulation.Backends
 					"1" => 1,
 					_ => 2
 				};
+			if (nativeSparsePolicy == 2)
+			{
+				// Each non-root chip has an ending operation. Compound chips
+				// with input routes also have a separate input operation.
+				int operations = ir.Chips.Length - 1;
+				for (int i = 0; i < ir.Chips.Length && operations < MinimumWorklistOperations; i++)
+					if (ir.Chips[i].Gate < 0 && nativeChips[i].InputCount != 0) operations++;
+				if (operations < MinimumWorklistOperations) nativeSparsePolicy = 0;
+			}
 			if (nativeSparsePolicy != 0)
 			{
 				int scheduleWords = (int)((nativeSchedule.LongLength + 63) / 64);
@@ -353,7 +363,7 @@ namespace DLS.Core.Simulation.Backends
 			nativeReadyPlan = 0;
 			nativeReadyCurrent = 0;
 			nativeSparseState = 0;
-			nativeSparseDenseSamples = nativeSparseRetry = nativeSparseRejectedGates = 0;
+			nativeSparseSamples = nativeSparseRetry = nativeSparseRejectedGates = 0;
 			nativeSparseLastGates = -1;
 			nativeGroupCount = 0;
 			nativeGroupSampleFrames = nativeGroupSampleElided = 0;
@@ -492,12 +502,21 @@ namespace DLS.Core.Simulation.Backends
 					ReadyCurrent = nativeReadyCurrent, ReplaySources = replaySources,
 					PendingArrivals = nativePendingArrivals, PendingFrame = nativePendingFrame,
 					GroupWatch = groupWatch, Groups = groups, GroupDirty = nativeGroupDirty, GroupCount = nativeGroupCount,
-					GroupSampleFrames = nativeGroupSampleFrames, GroupSampleElided = nativeGroupSampleElided, DirtyOwners = dirtyOwners,
-					WatchOffsets = watchOffsets, WatchOperations = watchOperations, ScheduleDirty = scheduleDirty,
-					ScheduleRequired = scheduleRequired, SparseState = nativeSparseState, SparsePolicy = nativeSparsePolicy,
-					SparseDenseSamples = nativeSparseDenseSamples, SparseRetry = nativeSparseRetry,
-					SparseLastGates = nativeSparseLastGates, SparseRejectedGates = nativeSparseRejectedGates
+					GroupSampleFrames = nativeGroupSampleFrames, GroupSampleElided = nativeGroupSampleElided, DirtyOwners = dirtyOwners
 				};
+				if (watchOffsets != null)
+				{
+					batch.WatchOffsets = watchOffsets;
+					batch.WatchOperations = watchOperations;
+					batch.ScheduleDirty = scheduleDirty;
+					batch.ScheduleRequired = scheduleRequired;
+					batch.SparseState = nativeSparseState;
+					batch.SparsePolicy = nativeSparsePolicy;
+					batch.SparseSamples = nativeSparseSamples;
+					batch.SparseRetry = nativeSparseRetry;
+					batch.SparseLastGates = nativeSparseLastGates;
+					batch.SparseRejectedGates = nativeSparseRejectedGates;
+				}
 				int result = reorder ? dls_scalar_reorder(&batch) : dls_scalar_step(&batch);
 				if (reorder) GC.KeepAlive(orderChoice);
 				if (result != steps && result != -1)
@@ -511,11 +530,14 @@ namespace DLS.Core.Simulation.Backends
 				nativeGroupCount = batch.GroupCount;
 				nativeGroupSampleFrames = batch.GroupSampleFrames;
 				nativeGroupSampleElided = batch.GroupSampleElided;
-				nativeSparseState = batch.SparseState;
-				nativeSparseDenseSamples = batch.SparseDenseSamples;
-				nativeSparseRetry = batch.SparseRetry;
-				nativeSparseLastGates = batch.SparseLastGates;
-				nativeSparseRejectedGates = batch.SparseRejectedGates;
+				if (watchOffsets != null)
+				{
+					nativeSparseState = batch.SparseState;
+					nativeSparseSamples = batch.SparseSamples;
+					nativeSparseRetry = batch.SparseRetry;
+					nativeSparseLastGates = batch.SparseLastGates;
+					nativeSparseRejectedGates = batch.SparseRejectedGates;
+				}
 				nativeGroupedOperationsAvoided += batch.GroupedOperationsAvoided;
 				State.CanDynamicReorderThisFrame = reorder && State.SimulationFrame % 100 == 0;
 				State.TotalSteps += batch.Ir.SimulationFrame - State.SimulationFrame;
