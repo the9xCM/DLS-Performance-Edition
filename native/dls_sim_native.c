@@ -72,7 +72,7 @@ typedef struct {
     uint64_t *schedule_required;
     int32_t sparse_state;
     int32_t sparse_policy;
-    int32_t sparse_dense_samples;
+    int32_t sparse_samples;
     int32_t sparse_retry;
     int32_t sparse_last_gates;
     int32_t sparse_rejected_gates;
@@ -265,17 +265,33 @@ static void materialize_pending_arrivals(scalar_context *ctx)
 static inline int replay_frame(scalar_context *ctx, int lazy_ready, int watch_groups);
 static int replay_sparse_frame(scalar_context *ctx);
 
+static inline void record_dense_sample(scalar_context *ctx, int64_t previous_evaluations)
+{
+    ctx->sparse_last_gates = (int32_t)(ctx->ir.gate_evaluations - previous_evaluations);
+    if (ctx->sparse_last_gates * INT64_C(8) > ctx->schedule_count) ctx->sparse_samples = 0;
+    else if (ctx->sparse_samples < 2) ctx->sparse_samples++;
+}
+
 static inline int use_sparse(scalar_context *ctx)
 {
     if (ctx->sparse_policy == SPARSE_FORCED) return 1;
-    if (ctx->schedule_count < SPARSE_MIN_OPERATIONS) return 0;
     if (ctx->sparse_state == 2) return 1;
     if (ctx->sparse_retry > 0) {
         ctx->sparse_retry--;
         if (ctx->sparse_last_gates * INT64_C(2) >= ctx->sparse_rejected_gates) return 0;
-        ctx->sparse_retry = 0;
     }
-    return ctx->sparse_last_gates >= 0 && ctx->sparse_last_gates * INT64_C(8) <= ctx->schedule_count;
+    /* A single low tick can be part of a dense waveform. Require sustained
+     * evidence before paying to arm every operation and probe the worklist. */
+    if (ctx->sparse_samples < 2) return 0;
+    ctx->sparse_samples = 0;
+    ctx->sparse_retry = 0;
+    return 1;
+}
+
+static inline int can_use_sparse(const scalar_context *ctx)
+{
+    return ctx->watch_offsets &&
+        (ctx->sparse_policy == SPARSE_FORCED || ctx->schedule_count >= SPARSE_MIN_OPERATIONS);
 }
 
 EXPORT int32_t dls_scalar_reorder(scalar_context *ctx)
@@ -287,7 +303,8 @@ EXPORT int32_t dls_scalar_reorder(scalar_context *ctx)
     if (!ctx->reorder_all && ctx->ready_plan == READY_FIXED_ORDER && ctx->ready_current) {
         ir->pcg_state = ctx->frame_seeds[0];
         ir->simulation_frame++;
-        if (ctx->watch_offsets && use_sparse(ctx)) {
+        int sparse = can_use_sparse(ctx);
+        if (sparse && use_sparse(ctx)) {
             int complete = replay_sparse_frame(ctx);
             ir->real_steps = ir->steps_done = complete;
             return complete ? 1 : -1;
@@ -297,7 +314,7 @@ EXPORT int32_t dls_scalar_reorder(scalar_context *ctx)
         for (int32_t input = 0; input < ir->root_input_count; input++)
             emit_slot(ctx, ir->root_input_slots[input], ir->root_input_shadow[input], watch_groups);
         int complete = replay_frame(ctx, 1, watch_groups);
-        if (ctx->watch_offsets) ctx->sparse_last_gates = (int32_t)(ir->gate_evaluations - before);
+        if (sparse) record_dense_sample(ctx, before);
         /* Keep watches maintained by replay. If sampling had disabled
          * them, invalidate the old masks before enabling them again. */
         if (!watch_groups) ctx->group_dirty = UINT64_MAX;
@@ -313,15 +330,17 @@ EXPORT int32_t dls_scalar_reorder(scalar_context *ctx)
 
     int64_t before = ir->gate_evaluations;
     int complete = visit(ctx, 0, ctx->reorder_all);
-    if (ctx->watch_offsets) ctx->sparse_last_gates = (int32_t)(ir->gate_evaluations - before);
+    if (ctx->sparse_state == 2) ctx->sparse_samples = 0;
     if (ctx->reorder_all || ctx->swaps != 0) {
         ctx->schedule_count = 0;
         append_schedule(ctx, 0, &ctx->schedule_count);
         ctx->ready_plan = READY_UNPLANNED;
         ctx->sparse_state = 0;
         ctx->sparse_retry = 0;
+        ctx->sparse_samples = 0;
     }
     if (ctx->sparse_state) ctx->sparse_state = 1;
+    if (can_use_sparse(ctx)) record_dense_sample(ctx, before);
     ctx->ready_current = complete;
     ctx->group_dirty = UINT64_MAX;
     ctx->group_sample_frames = ctx->group_sample_elided = 0;
@@ -683,7 +702,7 @@ static int replay_sparse_frame(scalar_context *ctx)
                     ctx->grouped_operations_avoided += index - visited;
                     restore_ready_prefix(ctx, index);
                     ctx->sparse_state = 1;
-                    ctx->sparse_dense_samples = 0;
+                    ctx->sparse_samples = 0;
                     return 0;
                 }
                 propagate_sparse(ctx, op.start, op.count, 0, 1);
@@ -695,16 +714,16 @@ static int replay_sparse_frame(scalar_context *ctx)
     if (ctx->sparse_policy == SPARSE_ADAPTIVE && previously_armed) {
         int32_t evaluations = (int32_t)(ir->gate_evaluations - before);
         if (visited * INT64_C(2) >= ctx->schedule_count) {
-            if (++ctx->sparse_dense_samples == 2) {
+            if (++ctx->sparse_samples == 2) {
                 ctx->sparse_state = 1;
                 ctx->sparse_retry = SPARSE_RETRY_TICKS;
                 ctx->sparse_rejected_gates = evaluations;
                 ctx->sparse_last_gates = evaluations;
                 ctx->group_dirty = UINT64_MAX;
                 ctx->group_sample_frames = ctx->group_sample_elided = 0;
-                ctx->sparse_dense_samples = 0;
+                ctx->sparse_samples = 0;
             }
-        } else ctx->sparse_dense_samples = 0;
+        } else ctx->sparse_samples = 0;
     }
     if (!ctx->ready_current) {
         for (int32_t chip = 0; chip < ctx->chip_count; chip++)
@@ -714,6 +733,50 @@ static int replay_sparse_frame(scalar_context *ctx)
     ctx->pending_arrivals = 1;
     ctx->pending_frame = ir->simulation_frame;
     return 1;
+}
+
+static inline int replay_dense_frame(scalar_context *ctx, int lazy_ready)
+{
+    ir_context *ir = &ctx->ir;
+    int watch_groups = lazy_ready && ctx->group_count != 0 && ctx->group_sample_frames >= 0;
+    int sampling = watch_groups && ctx->group_sample_frames < GROUP_SAMPLE_FRAMES;
+    int64_t old_elided = ctx->grouped_operations_avoided;
+    for (int32_t input = 0; input < ir->root_input_count; input++)
+        emit_slot(ctx, ir->root_input_slots[input], ir->root_input_shadow[input], watch_groups);
+    int complete = lazy_ready ? replay_frame(ctx, 1, watch_groups) : replay_frame(ctx, 0, 0);
+    if (complete && sampling) {
+        ctx->group_sample_elided += (int32_t)(ctx->grouped_operations_avoided - old_elided);
+        /* Cover at least one eighth of the schedule. Otherwise use ungrouped
+         * replay until reorder invalidates every watch and restarts sampling. */
+        if (++ctx->group_sample_frames == GROUP_SAMPLE_FRAMES &&
+            (int64_t)ctx->group_sample_elided * 8 < (int64_t)ctx->schedule_count * GROUP_SAMPLE_FRAMES)
+            ctx->group_sample_frames = -1;
+    }
+    return complete;
+}
+
+static __attribute__((noinline)) int32_t replay_adaptive_batch(scalar_context *ctx)
+{
+    ir_context *ir = &ctx->ir;
+    int lazy_ready = ctx->ready_plan >= READY_REPLAY;
+    for (int32_t step = 0; step < ir->max_steps; step++) {
+        ir->pcg_state = ctx->frame_seeds[step];
+        ir->simulation_frame++;
+        if (lazy_ready && use_sparse(ctx)) {
+            if (!replay_sparse_frame(ctx)) return -1;
+        } else {
+            if (!lazy_ready && ctx->sparse_state == 2) {
+                ctx->sparse_state = 1;
+                ctx->sparse_samples = 0;
+            }
+            int64_t before = ir->gate_evaluations;
+            if (!replay_dense_frame(ctx, lazy_ready)) return -1;
+            record_dense_sample(ctx, before);
+        }
+        ir->steps_done++;
+        ir->real_steps++;
+    }
+    return ir->steps_done;
 }
 
 /* Buffers and all indexes are owned and validated by the IR host. */
@@ -728,34 +791,12 @@ EXPORT int32_t dls_scalar_step(scalar_context *ctx)
         ctx->schedule_count > (int64_t)ctx->chip_count * 2)
         return 0;
     if (ctx->ready_plan == READY_UNPLANNED) plan_readiness(ctx);
+    if (can_use_sparse(ctx)) return replay_adaptive_batch(ctx);
+    int lazy_ready = ctx->ready_plan >= READY_REPLAY;
     for (int32_t step = 0; step < ir->max_steps; step++) {
         ir->pcg_state = ctx->frame_seeds[step];
         ir->simulation_frame++;
-        int lazy_ready = ctx->ready_plan >= READY_REPLAY;
-        if (lazy_ready && ctx->watch_offsets && use_sparse(ctx)) {
-            if (!replay_sparse_frame(ctx)) return -1;
-            ir->steps_done++;
-            ir->real_steps++;
-            continue;
-        }
-        if (!lazy_ready && ctx->sparse_state != 0) ctx->sparse_state = 1;
-        int watch_groups = lazy_ready && ctx->group_count != 0 && ctx->group_sample_frames >= 0;
-        int sampling = watch_groups && ctx->group_sample_frames < GROUP_SAMPLE_FRAMES;
-        int64_t old_elided = ctx->grouped_operations_avoided;
-        int64_t before = ir->gate_evaluations;
-        for (int32_t input = 0; input < ir->root_input_count; input++)
-            emit_slot(ctx, ir->root_input_slots[input], ir->root_input_shadow[input], watch_groups);
-        int complete = lazy_ready ? replay_frame(ctx, 1, watch_groups) : replay_frame(ctx, 0, 0);
-        if (!complete) return -1;
-        if (ctx->watch_offsets) ctx->sparse_last_gates = (int32_t)(ir->gate_evaluations - before);
-        if (sampling) {
-            ctx->group_sample_elided += (int32_t)(ctx->grouped_operations_avoided - old_elided);
-            /* Cover at least one eighth of the schedule. Otherwise use ungrouped
-             * replay until reorder invalidates every watch and restarts sampling. */
-            if (++ctx->group_sample_frames == GROUP_SAMPLE_FRAMES &&
-                (int64_t)ctx->group_sample_elided * 8 < (int64_t)ctx->schedule_count * GROUP_SAMPLE_FRAMES)
-                ctx->group_sample_frames = -1;
-        }
+        if (!replay_dense_frame(ctx, lazy_ready)) return -1;
         ir->steps_done++;
         ir->real_steps++;
     }
