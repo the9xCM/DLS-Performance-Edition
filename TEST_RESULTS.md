@@ -623,3 +623,91 @@ Two further source trials built as ABI v13 PGO and each ran three matched rounds
 The last forward-watch variant moved all readiness planning out of the hot step function and used the same proof. Three matched PGO rounds gained 13.08% paired active-ZHT93 throughput and 8.10% paired floor. Factorial69's paired floor fell 5.13%, MEM-256's 2.66%, and TTA32-DC's 4.49%. The lowest TTA32 floor fell from 91,520 to 69,120 TPS. The result closes this release screen. The tested binary and raw matrix are work/adaptive-forward-separated-pgo and work/adaptive-forward-separated-floor/paired.log. No forward-watch, dense-backoff or repeated-arrival variant entered the production branch.
 
 The mode-transition diagnostic alternated dense input updates, held inputs and an isolated update over 500 epochs, totaling 361,500 native frames and 43,556,349 gate evaluations in every run. All three trials per binary recorded zero timed bytes. The retained sampler first elided scheduled work 45 frames after the hold started at the median and 94 frames at P99. Dense probe backoff moved these to 50 and 101 frames. Forward-watch alone kept 45 and 94. The backoff reduced the median run's mean dense step service from 5.270 to 5.131 µs while increasing held service from 0.650 to 0.665 µs. This did not offset the broader performance losses. Raw results are in work/adaptive-mode-timing/paired.log.
+
+# DLS-PE schedule compression V2 test results
+
+## Tested build
+
+The native candidate comes from `c5fb51d` and the direct retained managed ABI from `f5302c9`. The Windows Unity editor is 6000.0.46f1. GCC 16.1.0 uses the portable x86-64 target tuned for Zen 3. Standalone tests use .NET SDK 10.0.400 and the netstandard2.1/C# 9 core. The benchmark host uses an AMD Ryzen 5 5600. The Windows player has two native plugins in its x86-64 directory.
+
+| File | SHA-256 |
+| --- | --- |
+| `dls_sim_native.dll` | `09E67182E2C3FA19E102E6C8EE13C1C317A70CF1BFA88F84359C8D34D0931D18` |
+| `dls_sim_dense.dll` | `38C34FD59AE9809E10F4283E7F2B69AE8DF4269B0CAEFC526390810F40EEB921` |
+
+The dense plugin is the exact DLL in the previously qualified `VisualFix-PeriodicOrder` player. Qualification verified both DLL hashes in all three fresh Unity builds and checked that the ABI 14 loader bound the ABI 13 sibling. Standalone controls use the original qualified player DLL. The original `3234360` checkout, engine `d5f63f8`, pinned stock tag and community circuit files were read in place. All tests used existing locked fixtures or isolated writable copies.
+
+## Correctness
+
+| Check | Result |
+| --- | --- |
+| Native proof and standalone build | Passed. The Release solution compiled with zero warnings and errors. The native proof covers agreeing drivers, carried arrivals, stable NAND fanout, fault prefix reconstruction and periodic ordering. |
+| Portable build without retained DLL | The development parity suite and native proof passed with portable DLL SHA-256 `C150517BA7E8AFDB96A186B1AEFC7E06282491FAC3261A004FEB072881E3462A`. Logs are in `work/direct-portable-dev`. |
+| Stock synthetic and MainTest comparisons | 14,008 and 650 full-state snapshots per backend. Includes reference, compact managed and native scalar. |
+| Directed native dirty and fault cases | 470 snapshots across two seeds. Includes faults after elision and recovery. Separate diagnostics covered keyboard, pulse, RAM, ROM, Buzzer, audio, RGB and dot displays, cache invalidation, topology changes and startup/reorder faults. |
+| Active/stalled ZHT93 | 572 complete snapshots each through 104,096 ticks for seeds 21, 113 and −71237. The stalled seed produced identical stock state. |
+| Clock-stopped ZHT93 | 506 complete snapshots matched through 104,096 ticks. |
+| MEM-256, RAM-sync, TTA32-DC and TTA32-SC | 306 complete stock/native snapshots for each workload. |
+| Programmed PrimeSieve768 and Factorial69 | Six full stock checkpoints each, verified loads and instruction progress. |
+| Dense, held, isolated and renewed dense updates | 4,274 full-state stock comparisons matched. |
+| Automatic, disabled and forced worklist | 105 full-state comparisons in each mode with the retained dense DLL present. Covers explicit NAND output overwrites, unobserved native batches, feedback, live edits and directed faults on ordinary and periodic frames. |
+| Selector liveness | The `c5fb51d` selector made no probes during 4,096 dense ADDER-8 ticks. `f5302c9` directly selects retained replay for that 422-operation schedule. Sparse elision resumed on the fourth held tick in each of three directed cooldown tests. |
+| Ordinary Windows player | `f5302c9` opened isolated ZHT93, rendered the moving Pong board and accepted reset, clock pause and manual step. Runtime log showed `NativeScalar`, zero idle skips and 49 DirectIR visual bindings. The interactive gameplay session reached its process time limit during the resume check. A separate launch of the same build exited with code 0. The earlier `c5fb51d` ordinary player also completed the full clock-control sequence. |
+
+Full logs are in `work/direct-stock-parity`, `work/direct-audit` and `work/direct-ordinary-play.log`. Timings run serially. Test runners alternate reference and candidate order. Each compares ticks, native calls, gate evaluations and reported fallback, skipped and logical-only frames. Headless generic window tests sample every 64 ticks. The main suite uses the established 2,048-tick warm-up and dedicated dense controls use 65,536 ticks. The loaded Unity control uses the same rebuilt diagnostic and managed code with only the native plugin replaced by the retained DLL. It writes each complete 100 ms window and final snapshot.
+
+## Timing and release status
+
+These figures are from the packaged `f5302c9` managed bridge and its two native DLLs. Median floor means the median of each trial's lowest complete 100 ms window. Lowest floor is the minimum across all trials. Paired change is the median of the individual trial changes.
+
+| Unity workload | Pairs | Median TPS | Paired TPS | Median 100 ms floor | Lowest 100 ms floor | Paired floor |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| ZHT93 active, uncapped | 5 | 142,861 to 167,588 | +17.11% | 126,100 to 152,080 | 107,120 to 136,640 | +14.92% |
+| ZHT93 clock stopped, uncapped | 5 | 501,416 to 519,499 | +2.79% | 443,470 to 458,820 | 389,600 to 430,970 | +2.05% |
+| ZHT93 active, saved cap | 2 | 10,000 to 10,000 | 0.00% | 10,000 to 10,000 | 10,000 to 10,000 | 0.00% |
+| PrimeSieve768, uncapped | 3 | 110,684 to 149,663 | +34.53% | 96,000 to 132,480 | 88,320 to 129,280 | +35.29% |
+| Factorial69, uncapped | 3 | 108,846 to 151,606 | +39.89% | 94,720 to 133,120 | 90,240 to 132,480 | +39.86% |
+
+Each active uncapped ZHT93 pair matched 197 complete RGB buffers. The idle and saved-cap pairs matched 978 and 99 buffers respectively. Both loaded programs matched full final state in every accepted pair, retired 2,276 instructions and evaluated 819,200 native ticks per arm. Gameplay and loaded traces recorded zero fallback, skip and timed allocation counts. The old native DLL control once exited with `0xC000041D` after writing a complete PrimeSieve report. The runner preserved and repeated that trial and accepted its clean rerun. The earlier candidate also hit this Windows shutdown status on the retained control. Failed and successful attempts remain together under `work/direct-unity-loaded` and `work/final-unity-loaded`.
+
+### Standalone suite
+
+| Workload | Pairs | Median TPS | Paired TPS | Median 100 ms floor | Lowest 100 ms floor | Paired floor |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| ZHT93 | 3 | 188,333 to 231,297 | +23.43% | 135,640 to 159,970 | 134,250 to 153,910 | +17.21% |
+| ZHT93 idle | 3 | 748,376 to 836,059 | +11.49% | 512,870 to 548,720 | 495,850 to 543,510 | +8.48% |
+| PrimeSieve768 | 3 | 134,509 to 205,290 | +53.55% | 117,300 to 180,400 | 116,200 to 179,700 | +53.20% |
+| Factorial69 | 3 | 133,775 to 200,705 | +50.64% | 125,400 to 175,600 | 90,500 to 166,200 | +39.34% |
+| MEM-256 | 3 | 122,240 to 282,771 | +131.32% | 117,120 to 273,280 | 109,440 to 270,080 | +133.33% |
+| RAM-sync | 3 | 9,993 to 28,679 | +187.00% | 9,600 to 27,520 | 9,600 to 27,520 | +186.67% |
+| TTA32-DC | 3 | 105,620 to 281,648 | +168.10% | 96,640 to 252,160 | 94,080 to 250,880 | +161.59% |
+| TTA32-SC | 3 | 225,023 to 371,764 | +66.63% | 205,440 to 315,520 | 184,960 to 312,320 | +59.19% |
+| ALU-8 dense | 3 | 234,522 to 232,413 | −1.16% | 200,960 to 199,040 | 200,320 to 193,920 | −0.64% |
+| ALU-8 steady | 3 | 4,831,727 to 9,796,311 | +105.24% | 4,247,040 to 8,709,120 | 4,161,920 to 8,477,440 | +103.99% |
+| ALU-8 switching | 3 | 3,003,997 to 4,171,453 | +39.76% | 2,938,880 to 3,856,640 | 2,714,880 to 3,856,000 | +33.34% |
+| ADDER-8 dense | 3 | 658,522 to 656,953 | −0.24% | 508,800 to 488,320 | 485,120 to 467,840 | −0.25% |
+| Feedback rings | 3 | 2,633,455 to 2,612,263 | −0.75% | 2,441,600 to 2,388,480 | 2,220,160 to 2,029,440 | −4.77% |
+| BuzzTest | 3 | 1,456,150 to 1,476,272 | +3.62% | 305,920 to 309,760 | 289,280 to 295,040 | +1.26% |
+
+The 500-epoch transition timing run matched 361,500 native ticks and 43,556,349 gate evaluations per arm. It reached first elision in 3 held ticks at both median and P99, from 45 and 94. Median held-tick mean service improved from 0.63 to 0.33 µs. Median dense-tick mean service was 5.17 to 5.19 µs. The three directed cooldown cases remained below the 24-sample retry budget and resumed elision in four ticks. No run advanced state logically, skipped simulation ticks or fell back from native execution. The complete raw matrix and allocation counts are in `work/direct-final-headless`.
+
+MEM-256's stable 5,653-operation plan drops from about 4,441 visited operations per tick to 334, with the same 44.5 gate evaluations per tick. All ordered deliveries remain mandatory. TTA32-DC's 100 ms floor now exceeds twice the retained floor in each of the final pairs.
+
+### Dense controls
+
+| Control | Pairs | Paired TPS | Paired 100 ms floor | Lowest floor |
+| --- | ---: | ---: | ---: | ---: |
+| Dense ALU, tiering disabled | 5 | −0.67% | +0.28% | 202,240 to 220,800 |
+| Dense ADDER, tiering disabled | 5 | −0.79% | −0.57% | 678,400 to 666,880 |
+| BuzzTest, tiering disabled | 5 | +0.04% | +0.10% | 1,785,600 to 1,841,280 |
+| Feedback rings, tiering disabled | 5 | −2.24% | −4.08% | 1,868,160 to 2,166,400 |
+| Feedback rings, same managed host, 12.6 million ticks per arm | 5 | +0.91% | −2.19% | 2,202,240 to 1,944,960 |
+| Feedback rings, identical DLL and managed host, 12.6 million ticks per arm | 6 | +1.58% | −1.91% | 1,956,480 to 1,630,720 |
+
+There were zero timed managed allocations in the tiering-disabled and same-managed ring controls. The default standalone suite recorded 7,952 bytes in the first candidate run of each programmed image and 6,192 bytes in the first candidate ring run. Remaining runs for those cases recorded zero. Standalone ZHT93 recorded its established 128 bytes per timing window in both arms. Unity reported zero timed allocations.
+
+### Release decision
+
+Package `f5302c9` for local use. It passed stock-state, live-edit and fault checks, the complete timed standalone suite and Unity traces of active and clock-stopped ZHT93 and both SUBLEQ programs. The direct retained ABI closes the reproducible dense ADDER and BuzzTest regressions from the earlier candidates. The noisy feedback-ring trough remains visible in the matrix. Its long same-managed comparison returned +0.91% throughput with −2.19% paired floor. The byte-identical control returned +1.58% and −1.91%, with a lower absolute minimum. The measured candidate variation is comparable to the control, and individual windows remain sensitive to host scheduling. The previous qualified player remains available as the release control and recovery build.
+
+Raw standalone and Windows data are in `work/direct-final-headless`, `work/direct-no-tier-floor`, `work/direct-rings-long`, `work/direct-rings-identical-control`, and `work/direct-unity-*`. `EXPERIMENT_LEDGER.md` records rejected binaries and the condition that ruled out each one.
