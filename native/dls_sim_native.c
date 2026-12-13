@@ -10,7 +10,7 @@
 #define NAND_INPUT_SLOT UINT32_C(0x0fffffff)
 
 enum { INPUTS, BUILTIN, OUTPUTS };
-enum { READY_UNPLANNED, READY_EAGER, READY_REPLAY };
+enum { READY_UNPLANNED, READY_EAGER, READY_REPLAY, READY_FIXED_ORDER };
 enum { GROUP_SAMPLE_FRAMES = 8 };
 enum { NOP = 0, NAND = 1, CLOCK = 3, TRI_STATE = 4, KEY = 5, PULSE = 6, SPLIT4 = 7, SPLIT8_4 = 8,
        SPLIT8 = 9, MERGE4 = 10, MERGE8 = 11, MERGE4_8 = 12, BUZZER = 13, BUS_COPY = 14,
@@ -420,12 +420,28 @@ static void materialize_pending_arrivals(scalar_context *ctx)
     ctx->pending_arrivals = 0;
 }
 
+static inline int replay_frame(scalar_context *ctx, int lazy_ready, int watch_groups);
+
 EXPORT int32_t dls_scalar_reorder(scalar_context *ctx)
 {
     ir_context *ir = &ctx->ir;
     if (ir->max_steps != 1 || ir->simulation_frame < 0 || ir->simulation_frame == INT32_MAX ||
         (!ctx->reorder_all && ir->simulation_frame % 100 != 0) || ctx->chip_count < 1)
         return 0;
+    if (!ctx->reorder_all && ctx->ready_plan == READY_FIXED_ORDER && ctx->ready_current) {
+        ir->pcg_state = ctx->frame_seeds[0];
+        ir->simulation_frame++;
+        int watch_groups = ctx->group_count != 0 && ctx->group_sample_frames >= 0;
+        for (int32_t input = 0; input < ir->root_input_count; input++)
+            emit_slot(ctx, ir->root_input_slots[input], ir->root_input_shadow[input], watch_groups);
+        int complete = replay_frame(ctx, 1, watch_groups);
+        /* Keep watches maintained by replay. If sampling had disabled
+         * them, invalidate the old masks before enabling them again. */
+        if (!watch_groups) ctx->group_dirty = UINT64_MAX;
+        ctx->group_sample_frames = ctx->group_sample_elided = 0;
+        ir->real_steps = ir->steps_done = complete;
+        return complete ? 1 : -1;
+    }
     materialize_pending_arrivals(ctx);
     ir->pcg_state = ctx->frame_seeds[0];
     ir->simulation_frame++;
@@ -542,6 +558,30 @@ static void plan_nand_pairs(scalar_context *ctx)
     }
 }
 
+static void count_ready_events(scalar_context *ctx, int32_t start, int32_t count)
+{
+    for (int32_t edge = start, end = start + count; edge < end; edge++)
+        if (ctx->ready_events[edge]) ctx->ready_final[ctx->pins[ctx->ir.aux_slots[edge]].owner]++;
+}
+
+/* Start from the derived end-of-frame readiness. A completed dry visit
+ * restores that vector because every modified owner resets in this order.
+ * Check before descent, exactly where periodic visit can draw from PCG. */
+static int periodic_order_fixed(scalar_context *ctx, int32_t chip)
+{
+    const scalar_chip *parent = &ctx->chips[chip];
+    int fixed = 1;
+    count_ready_events(ctx, parent->in_start, parent->in_count);
+    for (int32_t i = parent->child_count - 1; i >= 0; i--) {
+        int32_t next = ctx->children[parent->child_start + i];
+        const scalar_chip *child = &ctx->chips[next];
+        if (i > 0 && ctx->ready_final[next] != child->connected_inputs) fixed = 0;
+        if (ctx->gate_by_chip[next] < 0) fixed &= periodic_order_fixed(ctx, next);
+        count_ready_events(ctx, child->out_start, child->out_count);
+        ctx->ready_final[next] = 0;
+    }
+    return fixed;
+}
 /* On an ordinary frame, the fixed schedule makes readiness independent of signals.
  * Keep eager handling if a non-reset owner can accumulate readiness across frames. */
 static void plan_readiness(scalar_context *ctx)
@@ -584,7 +624,7 @@ static void plan_readiness(scalar_context *ctx)
             ctx->replay_sources[edge] = source;
         }
     }
-    ctx->ready_plan = READY_REPLAY;
+    ctx->ready_plan = periodic_order_fixed(ctx, 0) ? READY_FIXED_ORDER : READY_REPLAY;
     plan_groups(ctx);
     plan_fused_nands(ctx);
     plan_nand_pairs(ctx);
@@ -721,7 +761,7 @@ EXPORT int32_t dls_scalar_step(scalar_context *ctx)
     for (int32_t step = 0; step < ir->max_steps; step++) {
         ir->pcg_state = ctx->frame_seeds[step];
         ir->simulation_frame++;
-        int lazy_ready = ctx->ready_plan == READY_REPLAY;
+        int lazy_ready = ctx->ready_plan >= READY_REPLAY;
         int watch_groups = lazy_ready && ctx->group_count != 0 && ctx->group_sample_frames >= 0;
         int sampling = watch_groups && ctx->group_sample_frames < GROUP_SAMPLE_FRAMES;
         int64_t old_elided = ctx->grouped_operations_avoided;

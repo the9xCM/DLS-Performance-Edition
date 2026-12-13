@@ -500,3 +500,46 @@ The static single-arrival plan moved route multiplicity classification to topolo
 The last PGO trial added active ZHT93 at seed 113 to the existing profile training. It gained no consistent floor improvement in five held-out pairs using seeds 21 and 1234. For seed 21, the lowest 100 ms floor fell from 126,050 to 125,350, and all three paired aggregate TPS values declined. The established ABI v13 PGO remains selected.
 
 Unity 6000.0.46f1 built the final VisualFix-ZHT93-Dec12 ordinary player. Of 131 packaged files, 130 matched VisualFix-HotOwner-Dec12 byte for byte. The only difference was the Unity build GUID in boot.config. The final player saw an initial blank startup, then successfully rendered active Pong after reopening the ZHT93 chip and pressing R and C. NativeScalar, 49 DirectIR bindings, and clean shutdown are in zht93-final-player.log. The 157-file working game copy still matched Zhatt's manifest after play. The stock desktop had its existing ComputeBuffer cleanup warnings on exit. The final PE player had none. The retained .NET Release solution, including Dls.Zht93Diagnostics, built with zero warnings and errors.
+
+## Periodic reorder phase and trigger measurements
+
+The uninstrumented ZHT93 Unity captures from the previous checkpoint showed 6.97–7.20 ms of periodic-step service inside the three lowest complete uncapped 100 ms windows. Their following ordinary ticks used 1.27–1.37 ms. The window totals include the whole service time at those positions. They measure observed wall-clock composition and do not predict throughput if the periodic work changes.
+
+Two isolated native probes separate phase timing from scheduling-draw counts. The timing probe placed QueryPerformanceCounter at old arrival publication, recursive execution, and schedule rebuilding. Trigger counting instrumented the readiness check before the PCG draw. Timed intervals below exclude warm-up. Frequencies are one periodic opportunity per 100 engine frames. The full initial or edit-triggered order pass is separate.
+
+| Workload | Periodic calls | Scheduling draws / swaps | Arrival PCG draws per periodic frame | Median native periodic µs | Median publication / visit µs | Rebuilt plans during sample |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| ZHT93 active | 1,000 | 0 / 0 | 44 | 47.5 | 7.1 / 40.4 | 0 |
+| PrimeSieve768 loaded | 819 | 0 / 0 | 48 | 147.0 | 22.5 / 124.4 | 0 |
+| Factorial69 loaded | 819 | 0 / 0 | 48 | 147.1 | 22.5 / 124.6 | 0 |
+| MEM-256 switching | 122 | 0 / 0 | 255 | 82.6 | 10.4 / 72.1 | 1 initial |
+| RAM-sync switching | 40 | 0 / 0 | 2,040 | 1,071.0 | 126.6 / 943.2 | 1 initial |
+| TTA32-DC steady | 122 | 0 / 0 | 0 | 235.4 | 32.1 / 203.0 | 1 initial |
+
+Native execution uses existing buffers and the measured Unity ZHT93 windows recorded zero stepping allocations. Standalone ZHT93 timed windows recorded 128 bytes for the whole window on both versions. The phase probe and trigger-only data are in work/periodic-reorder-profile-pgo and work/periodic-reorder-causes. These diagnostic builds use extra counters and their phase timings are separate from paired throughput.
+
+### Ordered replay on proved periodic boundaries
+
+The planner dry-runs the stock readiness visits using the derived end-of-frame readiness and the ordered ready events. It records whether any child with earlier siblings could need the stock scheduling draw, including the case where a bus would block a swap after the draw. The completed dry walk restores the same readiness vector. If the proof holds and readiness is current, a periodic tick takes the ordinary ordered replay path and uses the same frame seed. Contending and agreeing drivers still consume their original PCG draws. The path maintains dirty masks when watches were active and invalidates them before resampling if watches were disabled. Full, changed-order and unsafe readiness paths still use the recursive visitor. No frames are skipped or advanced logically.
+
+Portable and PGO builds passed the existing full-state suite and the C ready-vector proof checks. PGO matched 14,658 full stock snapshots per backend in the suite, 470 dirty/fault snapshots, 572 complete ZHT93 snapshots on each of three seeds, and six programmed stock checkpoints for each loaded SUBLEQ image. The pre-existing directed initial and periodic fault recovery and the live editing cases passed.
+
+Three matched headless throughput rounds versus hot-owner PGO measured paired median gains of 16.74% PrimeSieve768, 12.69% Factorial69, 12.91% MEM-256, 9.16% RAM-sync, 25.68% TTA32-DC, and 32.35% TTA32-SC. Dense ALU-8 gained 1.38%, switching ALU-8 gained 39.05%, ADDER-8 gained 1.79%, and BuzzTest paired medians varied by +0.92%.
+
+### Paired 100 ms floors and Unity packaging
+
+Five alternating standalone pairs used 200,000 ZHT93 gameplay frames, 409,600 loaded frames per SUBLEQ image, 131,072 MEM-256 frames and 16,384 RAM-sync frames. Floors count completed ticks in each complete 100 ms window. The loaded runner samples completions every 10 ticks and the generic runner every 64. ZHT93 records each tick.
+
+| Workload | Median SPS, hot owner → proved replay | Median 100 ms floor | Lowest 100 ms floor across trials |
+| --- | ---: | ---: | ---: |
+| ZHT93 active | 172,563 → 182,225 | 127,000 → 132,390 | 125,450 → 129,330 |
+| PrimeSieve768 | 113,444 → 134,305 | 102,800 → 126,200 | 88,800 → 99,900 |
+| Factorial69 | 113,104 → 132,739 | 102,800 → 120,000 | 95,500 → 112,200 |
+| MEM-256 | 111,162 → 123,111 | 109,440 → 121,600 | 108,160 → 120,320 |
+| RAM-sync | 9,271 → 9,939 | 8,960 → 9,600 | 8,320 → 8,960 |
+
+The five uncapped Unity gameplay pairs improved median throughput from 139,542 to 149,591 TPS, median 100 ms floor from 129,780 to 139,000 and lowest 100 ms floor from 115,890 to 122,810. Median service P99/P99.9 went from 49.9/91.1 to 14.1/88.2 µs. The standalone worst 250 ms floor slipped from 136,108 to 135,544 although its median improved. The two saved-cap pairs sustained 10K. Each uncapped pair matched all 197 RGB buffers and each saved-cap pair matched all 99. Every timed Unity tick used the native backend, with one native call per tick and zero fallback, skipped or logically advanced ticks. Zero timed managed bytes were recorded. Gate counts matched at 25,935,070 per 200,000 active ticks and 12,994,839 per 100,000.
+
+The 819,200-frame instrumented desktop runs at a 130K target exceeded 100K TPS for both loaded CPU images. PrimeSieve improved from 95,073 to 110,906 TPS, and Factorial69 from 94,345 to 108,355. Each pair matched the complete final state. Each run used 819,200 native calls and zero timed allocations, fallback, skips or logical advances. This is one desktop pair per image and does not measure the 100 ms floors for those images.
+
+Unity 6000.0.46f1 built a fresh ordinary player with the measured PGO DLL. Actual play rendered a ball and both paddles, used NativeScalar and 49 DirectIR bindings, paused, single-stepped and resumed. Shutdown was clean. The isolated play copy only changed creation/save timestamp serialization in ProjectDescription.json. All 156 other files matched the original, including circuits and ROMs. The previous qualified player remains available. Matrices are in work/periodic-reorder-floor-build/paired.log and work/zht93-acquisition/desktop-periodic-fixed-*. Loaded full-state traces are in dls-campaign/DesktopTrace-Dec12-Results/native-PeriodicFixed-desktop.log and adjacent state files.

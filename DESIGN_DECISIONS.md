@@ -129,3 +129,7 @@ Two adjacent stable NANDs in one replay span can share a dirty-word check. Both 
 ## Hot dirty-owner metadata
 
 Dirty marking uses an immutable per-slot map of pure consumer owners. A negative entry means the exact previous pure check would do no work. Pin IDs, parent identity and readiness stay with the original cold metadata. Each topology setup derives the table from current IR and accounts for the added storage. Bumping the scalar companion ABI keeps stale native and managed binaries from mixing. Existing persistent artifacts continue to contain only the original pin, gate and route fields.
+
+## Periodic scheduling proof
+
+The ordinary planner can prove its fixed order is also safe on a periodic scheduling opportunity. Starting from the derived final readiness, it visits each original child in order and simulates ready events and resets. If any child with earlier siblings is unready, keep the recursive visitor. Check readiness even in the bus case because stock consumes PCG before checking whether a swap is allowed. After the dry walk, each modified readiness counter has passed through its normal reset, so the vector again holds the derived final readiness. A current, proved plan can replay a full periodic tick using the same seed and ordered arrivals. Live topology invalidation and partial-frame faults retain their existing guards and recovery.

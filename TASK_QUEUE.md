@@ -90,3 +90,11 @@ The pinned upstream simulator remains the oracle. Preserve independent qualifica
 1. Retain ZHT93 as an external author-attributed fixture. Use the same waveform and clock period on the pinned stock and PE backends.
 2. For performance promotion, compare 100 ms and 250 ms floors, P99/P99.9 service and completion gaps, and variance alongside aggregate TPS. Mark stock-stalled seeds separately from active gameplay.
 3. Hand off the verified fixture identity and observed evidence to the independent qualification owner. Keep the development harness and external assets out of their acceptance-test definitions.
+
+## Periodic reorder continuation
+
+Keep the focused carried-readiness and bus-exclusion diagnostic with the fixed-order proof. Any future fallback optimization needs a workload with actual changes in periodic order. Use the ZHT93 maintainer handoff in HANDOFF.md for independent registration. Keep the developer-authored diagnostics separate.
+
+## Adaptive replay campaign
+
+Use proved periodic replay as the baseline. Start with measured span occupancy, ordered deliveries, changed routes and per-frame gate density in active and idle CPU cases. Screen forward-only self-watch removal with unchanged span geometry. A sole delivery may omit its writer span's bit only if every read occurs later and the destination has no other writer. Keep the dense guard, all feedback watches and other spans' watches. Record performance and full-state parity before selecting the next approach.

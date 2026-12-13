@@ -69,3 +69,7 @@ ABI v13 adds a four-byte dirty owner index per logical slot and removes the pin 
 The isolated original author archive and provenance are recorded in HANDOFF.md. A pinned stock Unity 2.1.6 host and a matching PE host drove active Pong from the original ROM with the same waveform. Development runs matched RGB buffers and measured default-speed and uncapped floors. A separate standalone harness verifies complete state and classifies periodic reorder latency. TEST_RESULTS.md contains results and scope.
 
 The final ordinary ZHT93 player uses ABI v13 and passed a native gameplay smoke on its isolated copy. The ZHT93-specific optimization trials preserved stock state but did not improve the worst measured floors consistently. The established portable and profiled kernels remain selected.
+
+## Proved periodic replay checkpoint
+
+ABI v13 portable and PGO passed the full stock comparison suite and focused native proof checks. The Unity 6000.0.46f1 player VisualFix-PeriodicOrder passed the isolated ZHT93 play and debugger smoke. The previous player remains available. See HANDOFF.md and TEST_RESULTS.md for reproducible diagnostics, workload limits and measured floors.

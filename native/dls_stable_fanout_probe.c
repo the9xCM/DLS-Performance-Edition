@@ -70,7 +70,7 @@ static void configure(fixture *f, int other_write, int chain_pair)
         .group_watch = f->group_watch, .groups = &f->group, .chips = chips, .dirty_owners = f->dirty_owners
     };
     plan_readiness(&f->ctx);
-    assert(f->ctx.ready_plan == READY_REPLAY);
+    assert(f->ctx.ready_plan >= READY_REPLAY);
     f->ctx.group_dirty = 0;
     for (uint32_t i = 0; i < 11; i++) f->group_watch[i] = UINT64_C(1) << i;
 }
@@ -162,11 +162,46 @@ static void verify_pair(void)
     }
 }
 
+static void verify_periodic_readiness_proof(void)
+{
+    fixture f;
+    configure(&f, NO_OTHER_WRITE, 0);
+    const int32_t children[] = {1, 2};
+    int32_t child_order[2];
+    memcpy(child_order, children, sizeof(children));
+    scalar_chip chips[4];
+    memcpy(chips, f.ctx.chips, sizeof(chips));
+    f.ctx.chips = chips;
+    f.ctx.children = child_order;
+
+    chips[0].child_count = 2;
+    chips[0].in_count = 0;
+    chips[1].is_bus = 1;
+    chips[1].out_start = 0;
+    chips[1].out_count = 1;
+    chips[2].connected_inputs = 1;
+    chips[2].out_count = 0;
+    f.targets[0] = 3;
+    f.ready_events[0] = 1;
+
+    /* Arrival before the next frame survives the earlier child's reset. */
+    f.ready_final[1] = 0;
+    f.ready_final[2] = 1;
+    assert(periodic_order_fixed(&f.ctx, 0));
+    assert(f.ready_final[1] == 0 && f.ready_final[2] == 1);
+
+    /* A bus prevents the swap, but stock still rolls when readiness fails. */
+    f.ready_events[0] = 0;
+    f.ready_final[2] = 0;
+    assert(!periodic_order_fixed(&f.ctx, 0));
+    assert(f.ready_final[1] == 0 && f.ready_final[2] == 0);
+}
 int main(void)
 {
     for (int other_write = NO_OTHER_WRITE; other_write <= BUILTIN_ASSIGNMENT; other_write++)
         if (!verify(other_write)) return 1;
     verify_pair();
-    puts("[DEV DIAGNOSTIC] Stable fanout and ordered NAND pairing matched through a ROM fault, eager fallback, and every excluded writer.");
+    verify_periodic_readiness_proof();
+    puts("[DEV DIAGNOSTIC] Stable fanout and ordered NAND pairing matched through a ROM fault, eager fallback, and every excluded writer. Periodic readiness proof covers carried arrivals and draws before bus exclusions.");
     return 0;
 }
