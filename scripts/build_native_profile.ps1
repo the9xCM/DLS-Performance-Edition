@@ -17,7 +17,7 @@ if (Test-Path -LiteralPath $output) {
 }
 
 New-Item -ItemType Directory -Path $output | Out-Null
-Copy-Item -LiteralPath (Join-Path $repo 'native/dls_sim_native.c'),(Join-Path $repo 'native/dls_ir_abi.h') -Destination $output
+Copy-Item -LiteralPath (Join-Path $repo 'native/dls_sim_native.c'),(Join-Path $repo 'native/dls_ir_abi.h'),(Join-Path $repo 'native/dls_scalar_effects.inc') -Destination $output
 Copy-Item -LiteralPath $headless -Destination (Join-Path $output 'Headless') -Recurse
 
 $mainTest = Join-Path $repo 'TestData/Projects/MainTest'

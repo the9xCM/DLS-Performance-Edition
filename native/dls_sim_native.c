@@ -11,8 +11,8 @@
 
 enum { INPUTS, BUILTIN, OUTPUTS };
 enum { READY_UNPLANNED, READY_EAGER, READY_REPLAY, READY_FIXED_ORDER };
-enum { GROUP_SAMPLE_FRAMES = 8 };
-enum { WATCH_NONE, WATCH_GROUPS, WATCH_SPARSE };
+enum { GROUP_SAMPLE_FRAMES = 8, SPARSE_MIN_OPERATIONS = 128, SPARSE_RETRY_TICKS = 24 };
+enum { SPARSE_OFF, SPARSE_FORCED, SPARSE_ADAPTIVE };
 enum { NOP = 0, NAND = 1, CLOCK = 3, TRI_STATE = 4, KEY = 5, PULSE = 6, SPLIT4 = 7, SPLIT8_4 = 8,
        SPLIT8 = 9, MERGE4 = 10, MERGE8 = 11, MERGE4_8 = 12, BUZZER = 13, BUS_COPY = 14,
        RAM8 = 15, ROM256X16 = 16, DISPLAY_RGB = 17, DISPLAY_DOT = 18 };
@@ -71,6 +71,11 @@ typedef struct {
     uint64_t *schedule_dirty;
     uint64_t *schedule_required;
     int32_t sparse_state;
+    int32_t sparse_policy;
+    int32_t sparse_dense_samples;
+    int32_t sparse_retry;
+    int32_t sparse_last_gates;
+    int32_t sparse_rejected_gates;
 } scalar_context;
 
 SIZE(scalar_operation, 16);
@@ -79,7 +84,7 @@ SIZE(scalar_arrival, 16);
 SIZE(scalar_memory, 8);
 SIZE(scalar_chip, 48);
 SIZE(scalar_group, 8);
-SIZE(scalar_context, 584);
+SIZE(scalar_context, 600);
 OFFSET(scalar_context, schedule, 296);
 OFFSET(scalar_context, frame_seeds, 344);
 OFFSET(scalar_context, schedule_count, 360);
@@ -159,212 +164,29 @@ static inline int is_builtin(int32_t kind)
     return kind == BUILTIN || kind < 0;
 }
 
-static inline void invalidate_watch(scalar_context *ctx, int32_t slot, int watch)
+static inline void invalidate_sparse_slot(scalar_context *ctx, int32_t slot)
 {
-    if (watch == WATCH_GROUPS) {
-        ctx->group_dirty |= ctx->group_watch[slot];
-    } else if (watch == WATCH_SPARSE) {
-        for (int32_t i = ctx->watch_offsets[slot], end = ctx->watch_offsets[slot + 1]; i < end; i++) {
-            int32_t operation = ctx->watch_operations[i];
-            ctx->schedule_dirty[operation >> 6] |= UINT64_C(1) << (operation & 63);
-        }
+    for (int32_t i = ctx->watch_offsets[slot], end = ctx->watch_offsets[slot + 1]; i < end; i++) {
+        int32_t operation = ctx->watch_operations[i];
+        ctx->schedule_dirty[operation >> 6] |= UINT64_C(1) << (operation & 63);
     }
 }
 
-static inline void emit_slot(scalar_context *ctx, int32_t slot, uint32_t value, int watch_groups)
-{
-    if (!watch_groups || ctx->ir.slots[slot] != value) {
-        ctx->ir.slots[slot] = value;
-        invalidate_watch(ctx, slot, watch_groups);
-    }
-}
+#define INVALIDATE_SLOT(ctx, slot) ((ctx)->group_dirty |= (ctx)->group_watch[slot])
+#include "dls_scalar_effects.inc"
+#undef INVALIDATE_SLOT
 
-static inline void propagate(scalar_context *ctx, int32_t start, int32_t count, int track_ready, int watch_groups)
-{
-    ir_context *ir = &ctx->ir;
-    for (int32_t i = start; i < start + count; i++) {
-        int32_t source = track_ready ? ctx->route_sources[i] : ctx->replay_sources[i];
-        int32_t target = ir->aux_slots[i];
-        if (source < 0) {
-            uint32_t incoming = ir->slots[~source];
-            if (incoming != ir->slots[target]) {
-                ir->slots[target] = incoming;
-                mark_target(ctx, target);
-                invalidate_watch(ctx, target, watch_groups);
-            }
-            continue;
-        }
-        scalar_arrival *arrival = &ctx->arrivals[target];
-        int32_t arrived = arrival->frame == ir->simulation_frame ? arrival->count : 0;
-        uint32_t incoming = ir->slots[source];
-        uint32_t previous = ir->slots[target];
-        if (arrived > 0) {
-            uint32_t any = incoming | previous;
-            uint32_t both = incoming & previous;
-            uint32_t low = (random_bool(ir) ? any : both) & UINT32_C(0xffff);
-            uint32_t floating = any >> 16;
-            incoming = (low & ~floating) | (any & floating) | (both & UINT32_C(0xffff0000));
-        }
-        if (arrived == 0 || incoming != previous) {
-            arrival->source = ctx->pins[source].id;
-            arrival->owner = ctx->pins[source].parent_id;
-        }
-        arrival->frame = ir->simulation_frame;
-        arrival->count = arrived + 1;
-        if (incoming != previous) {
-            ir->slots[target] = incoming;
-            mark_target(ctx, target);
-            invalidate_watch(ctx, target, watch_groups);
-        }
-        if (track_ready) {
-            const scalar_pin *pin = &ctx->pins[target];
-            if (arrival->count == pin->ready_after) ctx->ready[pin->owner]++;
-        }
-    }
-}
-
-/* A fault leaves the pin, RNG and memory state at the point where stock throws. */
-static inline int evaluate(scalar_context *ctx, int32_t chip, int watch_groups)
-{
-    ir_context *ir = &ctx->ir;
-    gate_hot gate = ir->gates[ctx->gate_by_chip[chip]];
-    uint32_t *input = ir->slots;
-    ir->gate_evaluations++;
-    switch (gate.op) {
-    case NOP: break;
-    case NAND:
-        emit_slot(ctx, gate.out0, 1u ^ ((input[gate.in0] & input[gate.in0 + 1]) & 1u), watch_groups);
-        break;
-    case CLOCK:
-        emit_slot(ctx, gate.out0, ir->forced_clock_state >= 0 ? ir->forced_clock_state == 1 :
-            ir->steps_per_clock_transition != 0 && ((ir->simulation_frame / ir->steps_per_clock_transition) & 1) == 0, watch_groups);
-        break;
-    case KEY: {
-        uint16_t key = (uint16_t)ir->memory_arena[ctx->memory[chip].start];
-        int bit = key >= 'A' && key <= 'Z' ? key - 'A' :
-            key >= '0' && key <= '9' ? key - '0' + 26 : -1;
-        emit_slot(ctx, gate.out0, bit >= 0 &&
-            (((uint64_t)__atomic_load_n(ctx->keyboard_mask, __ATOMIC_SEQ_CST) >> bit) & 1u), watch_groups);
-        break;
-    }
-    case PULSE: {
-        uint32_t *words = ir->memory_arena + ctx->memory[chip].start;
-        uint32_t value = input[gate.in0];
-        uint32_t high = value & 1u;
-        if (words[1] == 0 && high && words[2] == 0) words[1] = words[0];
-        if (words[1] > 0) {
-            words[1]--;
-            emit_slot(ctx, gate.out0, 1, watch_groups);
-        } else emit_slot(ctx, gate.out0, value >> 16 ? DISCONNECTED : 0, watch_groups);
-        words[2] = high;
-        break;
-    }
-    case RAM8: {
-        uint32_t *words = ir->memory_arena + ctx->memory[chip].start;
-        uint16_t address = (uint16_t)input[gate.in0];
-        uint32_t high = input[gate.in0 + 4] & 1u;
-        int rising = high && words[256] == 0;
-        words[256] = high;
-        if (rising && (input[gate.in0 + 3] & 1u))
-            memset(words, 0, 256 * sizeof(*words));
-        if (address >= 257) return 0;
-        if (rising && !(input[gate.in0 + 3] & 1u) && (input[gate.in0 + 2] & 1u))
-            words[address] = (uint16_t)input[gate.in0 + 1];
-        emit_slot(ctx, gate.out0, (uint16_t)words[address], watch_groups);
-        break;
-    }
-    case ROM256X16: {
-        scalar_memory layout = ctx->memory[chip];
-        uint16_t address = (uint16_t)input[gate.in0];
-        if (address >= layout.length) return 0;
-        uint32_t value = ir->memory_arena[layout.start + address];
-        emit_slot(ctx, gate.out0, (value >> 8) & 255u, watch_groups);
-        emit_slot(ctx, gate.out0 + 1, value & 255u, watch_groups);
-        break;
-    }
-    case DISPLAY_RGB:
-    case DISPLAY_DOT: {
-        enum { pixels = 256, clock_word = pixels * 2 };
-        uint32_t *words = ir->memory_arena + ctx->memory[chip].start;
-        int rgb = gate.op == DISPLAY_RGB;
-        int32_t control = gate.in0 + (rgb ? 4 : 2);
-        uint32_t address = (uint16_t)input[gate.in0];
-        uint32_t high = input[control + 3] & 1u;
-        int rising = high && words[clock_word] == 0;
-        words[clock_word] = high;
-        if (rising) {
-            if (input[control] & 1u) {
-                memset(words + pixels, 0, pixels * sizeof(*words));
-            } else if (input[control + 1] & 1u) {
-                /* Stock indexes the full state array, including the clock word. */
-                uint32_t write_index = pixels + address;
-                if (write_index > clock_word) return 0;
-                uint32_t pixel = (uint16_t)input[gate.in0 + 1];
-                if (rgb) {
-                    pixel |= (uint32_t)(uint16_t)input[gate.in0 + 2] << 4;
-                    pixel |= (uint32_t)(uint16_t)input[gate.in0 + 3] << 8;
-                }
-                words[write_index] = pixel;
-            }
-            if (input[control + 2] & 1u)
-                memcpy(words, words + pixels, pixels * sizeof(*words));
-        }
-        if (address > clock_word) return 0;
-        uint32_t pixel = words[address];
-        if (rgb) {
-            emit_slot(ctx, gate.out0, pixel & 15u, watch_groups);
-            emit_slot(ctx, gate.out0 + 1, (pixel >> 4) & 15u, watch_groups);
-            emit_slot(ctx, gate.out0 + 2, (pixel >> 8) & 15u, watch_groups);
-        } else emit_slot(ctx, gate.out0, (uint16_t)pixel, watch_groups);
-        break;
-    }
-    case BUZZER: {
-        uint32_t volume = (uint16_t)input[gate.in0 + 1];
-        if (volume == 0) break;
-        uint32_t pitch = (uint16_t)input[gate.in0];
-        /* Preserve order and include the faulting note for the host replay. */
-        ctx->buzzer_notes[ctx->buzzer_note_count++] = (volume << 16) | pitch;
-        if (pitch >= 256) return 0;
-        break;
-    }
-    case TRI_STATE:
-        emit_slot(ctx, gate.out0, (input[gate.in0 + 1] & 1u) ? input[gate.in0] : DISCONNECTED, watch_groups);
-        break;
-    case BUS_COPY:
-        emit_slot(ctx, gate.out0, input[gate.in0], watch_groups);
-        break;
-    case SPLIT4:
-    case SPLIT8: {
-        int width = gate.op == SPLIT4 ? 4 : 8;
-        uint32_t value = input[gate.in0];
-        for (int i = 0; i < width; i++)
-            emit_slot(ctx, gate.out0 + i, (value >> (width - i - 1)) & SINGLE_BIT, watch_groups);
-        break;
-    }
-    case SPLIT8_4: {
-        uint32_t value = input[gate.in0];
-        emit_slot(ctx, gate.out0, (value >> 4) & UINT32_C(0x000f000f), watch_groups);
-        emit_slot(ctx, gate.out0 + 1, value & UINT32_C(0x000f000f), watch_groups);
-        break;
-    }
-    case MERGE4:
-    case MERGE8: {
-        int width = gate.op == MERGE4 ? 4 : 8;
-        uint32_t value = 0;
-        for (int i = 0; i < width; i++)
-            value |= (input[gate.in0 + i] & SINGLE_BIT) << (width - i - 1);
-        emit_slot(ctx, gate.out0, value, watch_groups);
-        break;
-    }
-    case MERGE4_8: {
-        uint32_t high = input[gate.in0], low = input[gate.in0 + 1];
-        emit_slot(ctx, gate.out0, ((low | (high << 4)) & UINT32_C(0xffff)) |
-            (low & UINT32_C(0x000f0000)) | ((high & UINT32_C(0x000f0000)) << 4), watch_groups);
-        break;
-    }
-    }
-    return 1;
-}
+#define INVALIDATE_SLOT invalidate_sparse_slot
+#define emit_slot emit_sparse_slot
+#define propagate propagate_sparse
+#define evaluate evaluate_sparse
+#define replay_fused_nand replay_sparse_nand
+#include "dls_scalar_effects.inc"
+#undef replay_fused_nand
+#undef evaluate
+#undef propagate
+#undef emit_slot
+#undef INVALIDATE_SLOT
 
 static int32_t choose_child(scalar_context *ctx, const int32_t *children, int32_t count)
 {
@@ -443,6 +265,19 @@ static void materialize_pending_arrivals(scalar_context *ctx)
 static inline int replay_frame(scalar_context *ctx, int lazy_ready, int watch_groups);
 static int replay_sparse_frame(scalar_context *ctx);
 
+static inline int use_sparse(scalar_context *ctx)
+{
+    if (ctx->sparse_policy == SPARSE_FORCED) return 1;
+    if (ctx->schedule_count < SPARSE_MIN_OPERATIONS) return 0;
+    if (ctx->sparse_state == 2) return 1;
+    if (ctx->sparse_retry > 0) {
+        ctx->sparse_retry--;
+        if (ctx->sparse_last_gates * INT64_C(2) >= ctx->sparse_rejected_gates) return 0;
+        ctx->sparse_retry = 0;
+    }
+    return ctx->sparse_last_gates >= 0 && ctx->sparse_last_gates * INT64_C(8) <= ctx->schedule_count;
+}
+
 EXPORT int32_t dls_scalar_reorder(scalar_context *ctx)
 {
     ir_context *ir = &ctx->ir;
@@ -452,15 +287,17 @@ EXPORT int32_t dls_scalar_reorder(scalar_context *ctx)
     if (!ctx->reorder_all && ctx->ready_plan == READY_FIXED_ORDER && ctx->ready_current) {
         ir->pcg_state = ctx->frame_seeds[0];
         ir->simulation_frame++;
-        if (ctx->watch_offsets) {
+        if (ctx->watch_offsets && use_sparse(ctx)) {
             int complete = replay_sparse_frame(ctx);
             ir->real_steps = ir->steps_done = complete;
             return complete ? 1 : -1;
         }
         int watch_groups = ctx->group_count != 0 && ctx->group_sample_frames >= 0;
+        int64_t before = ir->gate_evaluations;
         for (int32_t input = 0; input < ir->root_input_count; input++)
             emit_slot(ctx, ir->root_input_slots[input], ir->root_input_shadow[input], watch_groups);
         int complete = replay_frame(ctx, 1, watch_groups);
+        if (ctx->watch_offsets) ctx->sparse_last_gates = (int32_t)(ir->gate_evaluations - before);
         /* Keep watches maintained by replay. If sampling had disabled
          * them, invalidate the old masks before enabling them again. */
         if (!watch_groups) ctx->group_dirty = UINT64_MAX;
@@ -474,12 +311,15 @@ EXPORT int32_t dls_scalar_reorder(scalar_context *ctx)
     for (int32_t input = 0; input < ir->root_input_count; input++)
         ir->slots[ir->root_input_slots[input]] = ir->root_input_shadow[input];
 
+    int64_t before = ir->gate_evaluations;
     int complete = visit(ctx, 0, ctx->reorder_all);
+    if (ctx->watch_offsets) ctx->sparse_last_gates = (int32_t)(ir->gate_evaluations - before);
     if (ctx->reorder_all || ctx->swaps != 0) {
         ctx->schedule_count = 0;
         append_schedule(ctx, 0, &ctx->schedule_count);
         ctx->ready_plan = READY_UNPLANNED;
         ctx->sparse_state = 0;
+        ctx->sparse_retry = 0;
     }
     if (ctx->sparse_state) ctx->sparse_state = 1;
     ctx->ready_current = complete;
@@ -676,35 +516,6 @@ static void restore_ready_prefix(scalar_context *ctx, int32_t completed)
     ctx->group_sample_frames = ctx->group_sample_elided = 0;
 }
 
-static inline void replay_fused_nand(scalar_context *ctx, scalar_operation op, int32_t *kind, int watch_groups)
-{
-    ir_context *ir = &ctx->ir;
-    uint32_t *slots = ir->slots;
-    uint32_t tag = (uint32_t)op.kind;
-    int32_t in = (int32_t)(tag & NAND_INPUT_SLOT), out = in + 2;
-    int proven = (tag & NAND_FANOUT_PROVEN) != 0;
-    uint32_t value;
-    if (take_dirty(ctx, op.chip)) {
-        value = 1u ^ ((slots[in] & slots[in + 1]) & 1u);
-        ir->gate_evaluations++;
-        if (proven && value == slots[out]) return;
-        emit_slot(ctx, out, value, watch_groups);
-    } else {
-        if (proven) return;
-        value = slots[out];
-    }
-    for (int32_t edge = op.start, end = edge + op.count; edge < end; edge++) {
-        int32_t target = ir->aux_slots[edge];
-        if (value != slots[target]) {
-            slots[target] = value;
-            mark_target(ctx, target);
-            invalidate_watch(ctx, target, watch_groups);
-        }
-    }
-    /* Only an executed delivery can establish equality after compilation. */
-    if (!proven && (tag & NAND_STABLE) != 0) *kind = op.kind + (int32_t)NAND_FANOUT_PROVEN;
-}
-
 static inline int32_t replay_span(scalar_context *ctx, int32_t start, int32_t end, int lazy_ready, int watch_groups)
 {
     for (int32_t i = start; i < end; i++) {
@@ -784,9 +595,15 @@ static void record_sparse_watch(scalar_context *ctx, int32_t slot, int32_t opera
 static void record_operation_watches(scalar_context *ctx, int32_t index, int fill)
 {
     scalar_operation op = ctx->schedule[index];
+    int32_t previous_source = -1;
     for (int32_t edge = op.start, end = op.start + op.count; edge < end; edge++) {
-        record_sparse_watch(ctx, ctx->route_sources[edge], index, fill);
-        record_sparse_watch(ctx, ctx->ir.aux_slots[edge], index, fill);
+        int32_t source = ctx->route_sources[edge];
+        int32_t target = ctx->ir.aux_slots[edge];
+        if (source != previous_source) record_sparse_watch(ctx, source, index, fill);
+        previous_source = source;
+        /* This delivery already establishes equality when it is the sole
+         * writer. Readers subscribe separately to this destination. */
+        if (has_non_delivery_writer(ctx, target)) record_sparse_watch(ctx, target, index, fill);
     }
     if (is_builtin(op.kind)) {
         const scalar_chip *chip = &ctx->chips[op.chip];
@@ -814,11 +631,25 @@ static void plan_sparse(scalar_context *ctx, size_t word_count)
     }
     memmove(ctx->watch_offsets, ctx->watch_offsets + 1, slots * sizeof(*ctx->watch_offsets));
     ctx->watch_offsets[slots] = total;
+    int32_t output = 0;
+    for (size_t slot = 0; slot < slots; slot++) {
+        int32_t begin = ctx->watch_offsets[slot];
+        ctx->watch_offsets[slot] = output;
+        int32_t previous = -1;
+        for (int32_t i = begin, end = ctx->watch_offsets[slot + 1]; i < end; i++) {
+            int32_t index = ctx->watch_operations[i];
+            if (index != previous) ctx->watch_operations[output++] = index;
+            previous = index;
+        }
+    }
+    ctx->watch_offsets[slots] = output;
 }
 
 static int replay_sparse_frame(scalar_context *ctx)
 {
     ir_context *ir = &ctx->ir;
+    int64_t before = ir->gate_evaluations;
+    int previously_armed = ctx->sparse_state == 2;
     size_t word_count = ((size_t)ctx->schedule_count + 63) / 64;
     if (ctx->sparse_state == 0) plan_sparse(ctx, word_count);
     if (ctx->sparse_state < 2 && word_count != 0) {
@@ -828,7 +659,7 @@ static int replay_sparse_frame(scalar_context *ctx)
         ctx->sparse_state = 2;
     }
     for (int32_t input = 0; input < ir->root_input_count; input++)
-        emit_slot(ctx, ir->root_input_slots[input], ir->root_input_shadow[input], WATCH_SPARSE);
+        emit_sparse_slot(ctx, ir->root_input_slots[input], ir->root_input_shadow[input], 1);
 
     int32_t visited = 0;
     for (size_t word = 0; word < word_count; word++) {
@@ -846,20 +677,35 @@ static int replay_sparse_frame(scalar_context *ctx)
             *dirty &= ~bit;
             scalar_operation op = ctx->schedule[index];
             if (op.kind < 0) {
-                replay_fused_nand(ctx, op, &ctx->schedule[index].kind, WATCH_SPARSE);
+                replay_sparse_nand(ctx, op, &ctx->schedule[index].kind, 1);
             } else {
-                if (op.kind == BUILTIN && take(ctx, op.chip) && !evaluate(ctx, op.chip, WATCH_SPARSE)) {
+                if (op.kind == BUILTIN && take(ctx, op.chip) && !evaluate_sparse(ctx, op.chip, 1)) {
                     ctx->grouped_operations_avoided += index - visited;
                     restore_ready_prefix(ctx, index);
                     ctx->sparse_state = 1;
+                    ctx->sparse_dense_samples = 0;
                     return 0;
                 }
-                propagate(ctx, op.start, op.count, 0, WATCH_SPARSE);
+                propagate_sparse(ctx, op.start, op.count, 0, 1);
             }
             visited++;
         }
     }
     ctx->grouped_operations_avoided += ctx->schedule_count - visited;
+    if (ctx->sparse_policy == SPARSE_ADAPTIVE && previously_armed) {
+        int32_t evaluations = (int32_t)(ir->gate_evaluations - before);
+        if (visited * INT64_C(2) >= ctx->schedule_count) {
+            if (++ctx->sparse_dense_samples == 2) {
+                ctx->sparse_state = 1;
+                ctx->sparse_retry = SPARSE_RETRY_TICKS;
+                ctx->sparse_rejected_gates = evaluations;
+                ctx->sparse_last_gates = evaluations;
+                ctx->group_dirty = UINT64_MAX;
+                ctx->group_sample_frames = ctx->group_sample_elided = 0;
+                ctx->sparse_dense_samples = 0;
+            }
+        } else ctx->sparse_dense_samples = 0;
+    }
     if (!ctx->ready_current) {
         for (int32_t chip = 0; chip < ctx->chip_count; chip++)
             if (ctx->ready_final[chip] >= 0) ctx->ready[chip] = ctx->ready_final[chip];
@@ -886,7 +732,7 @@ EXPORT int32_t dls_scalar_step(scalar_context *ctx)
         ir->pcg_state = ctx->frame_seeds[step];
         ir->simulation_frame++;
         int lazy_ready = ctx->ready_plan >= READY_REPLAY;
-        if (lazy_ready && ctx->watch_offsets) {
+        if (lazy_ready && ctx->watch_offsets && use_sparse(ctx)) {
             if (!replay_sparse_frame(ctx)) return -1;
             ir->steps_done++;
             ir->real_steps++;
@@ -896,10 +742,12 @@ EXPORT int32_t dls_scalar_step(scalar_context *ctx)
         int watch_groups = lazy_ready && ctx->group_count != 0 && ctx->group_sample_frames >= 0;
         int sampling = watch_groups && ctx->group_sample_frames < GROUP_SAMPLE_FRAMES;
         int64_t old_elided = ctx->grouped_operations_avoided;
+        int64_t before = ir->gate_evaluations;
         for (int32_t input = 0; input < ir->root_input_count; input++)
             emit_slot(ctx, ir->root_input_slots[input], ir->root_input_shadow[input], watch_groups);
         int complete = lazy_ready ? replay_frame(ctx, 1, watch_groups) : replay_frame(ctx, 0, 0);
         if (!complete) return -1;
+        if (ctx->watch_offsets) ctx->sparse_last_gates = (int32_t)(ir->gate_evaluations - before);
         if (sampling) {
             ctx->group_sample_elided += (int32_t)(ctx->grouped_operations_avoided - old_elided);
             /* Cover at least one eighth of the schedule. Otherwise use ungrouped

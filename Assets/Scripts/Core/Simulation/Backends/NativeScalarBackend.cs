@@ -54,6 +54,11 @@ namespace DLS.Core.Simulation.Backends
 		ulong[] nativeScheduleDirty;
 		ulong[] nativeScheduleRequired;
 		int nativeSparseState;
+		int nativeSparsePolicy;
+		int nativeSparseDenseSamples;
+		int nativeSparseRetry;
+		int nativeSparseLastGates;
+		int nativeSparseRejectedGates;
 		bool managedScheduleStale;
 		[UnmanagedFunctionPointer(CallingConvention.Cdecl)]
 		delegate int OrderChoice(int count);
@@ -155,6 +160,11 @@ namespace DLS.Core.Simulation.Backends
 			internal ulong* ScheduleDirty;
 			internal ulong* ScheduleRequired;
 			internal int SparseState;
+			internal int SparsePolicy;
+			internal int SparseDenseSamples;
+			internal int SparseRetry;
+			internal int SparseLastGates;
+			internal int SparseRejectedGates;
 		}
 
 		[DllImport("dls_sim_native", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -175,7 +185,7 @@ namespace DLS.Core.Simulation.Backends
 				IrNativeAbi.ValidateManagedX64Layout();
 				if (Marshal.SizeOf<ScheduledOperation>() != 16 || Marshal.SizeOf<NativePin>() != 16
 					|| Marshal.SizeOf<IrPinArrival>() != 16 || Marshal.SizeOf<NativeMemory>() != 8
-					|| Marshal.SizeOf<NativeChip>() != 48 || Marshal.SizeOf<NativeGroup>() != 8 || Marshal.SizeOf<NativeBatch>() != 584
+					|| Marshal.SizeOf<NativeChip>() != 48 || Marshal.SizeOf<NativeGroup>() != 8 || Marshal.SizeOf<NativeBatch>() != 600
 					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.Schedule)).ToInt64() != 296
 					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.FrameSeeds)).ToInt64() != 344
 					|| Marshal.OffsetOf<NativeBatch>(nameof(NativeBatch.ScheduleCount)).ToInt64() != 360
@@ -199,7 +209,7 @@ namespace DLS.Core.Simulation.Backends
 					return false;
 				uint contract = dls_scalar_contract();
 				uint irRevision = (uint)IrNativeAbi.Revision << 24;
-				supportsOrderedWorklist = contract == (irRevision | ((uint)NativeScalarAbiRevision << 16) | 584u);
+				supportsOrderedWorklist = contract == (irRevision | ((uint)NativeScalarAbiRevision << 16) | 600u);
 				return supportsOrderedWorklist || contract == (irRevision | (13u << 16) | 544u);
 			}
 			catch (DllNotFoundException) { return false; }
@@ -236,6 +246,8 @@ namespace DLS.Core.Simulation.Backends
 			nativeScheduleDirty = null;
 			nativeScheduleRequired = null;
 			nativeSparseState = 0;
+			nativeSparsePolicy = nativeSparseDenseSamples = nativeSparseRetry = nativeSparseRejectedGates = 0;
+			nativeSparseLastGates = -1;
 			managedScheduleStale = false;
 			hasAddressedMemory = false;
 			bool hasMemory = false;
@@ -264,8 +276,14 @@ namespace DLS.Core.Simulation.Backends
 			nativeGroups = new NativeGroup[64];
 			nativeGroupWatch = new ulong[ir.Pins.Length];
 			long watchCapacity = 2 * ir.ArrivalTargets.LongLength + ir.Pins.LongLength;
-			if (supportsOrderedWorklist && watchCapacity < int.MaxValue
-				&& Environment.GetEnvironmentVariable("DLS_DEV_ORDERED_WORKLIST") == "1")
+			if (supportsOrderedWorklist && watchCapacity < int.MaxValue)
+				nativeSparsePolicy = Environment.GetEnvironmentVariable("DLS_DEV_ORDERED_WORKLIST") switch
+				{
+					"0" => 0,
+					"1" => 1,
+					_ => 2
+				};
+			if (nativeSparsePolicy != 0)
 			{
 				int scheduleWords = (int)((nativeSchedule.LongLength + 63) / 64);
 				nativeWatchOffsets = new int[ir.Pins.Length + 1];
@@ -335,6 +353,8 @@ namespace DLS.Core.Simulation.Backends
 			nativeReadyPlan = 0;
 			nativeReadyCurrent = 0;
 			nativeSparseState = 0;
+			nativeSparseDenseSamples = nativeSparseRetry = nativeSparseRejectedGates = 0;
+			nativeSparseLastGates = -1;
 			nativeGroupCount = 0;
 			nativeGroupSampleFrames = nativeGroupSampleElided = 0;
 			for (int i = 0; i < scheduleLength; i++)
@@ -474,7 +494,9 @@ namespace DLS.Core.Simulation.Backends
 					GroupWatch = groupWatch, Groups = groups, GroupDirty = nativeGroupDirty, GroupCount = nativeGroupCount,
 					GroupSampleFrames = nativeGroupSampleFrames, GroupSampleElided = nativeGroupSampleElided, DirtyOwners = dirtyOwners,
 					WatchOffsets = watchOffsets, WatchOperations = watchOperations, ScheduleDirty = scheduleDirty,
-					ScheduleRequired = scheduleRequired, SparseState = nativeSparseState
+					ScheduleRequired = scheduleRequired, SparseState = nativeSparseState, SparsePolicy = nativeSparsePolicy,
+					SparseDenseSamples = nativeSparseDenseSamples, SparseRetry = nativeSparseRetry,
+					SparseLastGates = nativeSparseLastGates, SparseRejectedGates = nativeSparseRejectedGates
 				};
 				int result = reorder ? dls_scalar_reorder(&batch) : dls_scalar_step(&batch);
 				if (reorder) GC.KeepAlive(orderChoice);
@@ -490,6 +512,10 @@ namespace DLS.Core.Simulation.Backends
 				nativeGroupSampleFrames = batch.GroupSampleFrames;
 				nativeGroupSampleElided = batch.GroupSampleElided;
 				nativeSparseState = batch.SparseState;
+				nativeSparseDenseSamples = batch.SparseDenseSamples;
+				nativeSparseRetry = batch.SparseRetry;
+				nativeSparseLastGates = batch.SparseLastGates;
+				nativeSparseRejectedGates = batch.SparseRejectedGates;
 				nativeGroupedOperationsAvoided += batch.GroupedOperationsAvoided;
 				State.CanDynamicReorderThisFrame = reorder && State.SimulationFrame % 100 == 0;
 				State.TotalSteps += batch.Ir.SimulationFrame - State.SimulationFrame;
