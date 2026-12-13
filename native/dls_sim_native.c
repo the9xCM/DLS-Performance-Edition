@@ -115,8 +115,8 @@ static scalar_entry retained_step;
 static scalar_entry retained_reorder;
 static INIT_ONCE retained_once = INIT_ONCE_STATIC_INIT;
 
-/* A packaged build can keep the qualified dense DLL byte for byte. Search
- * only beside this module, and require the prefix-compatible scalar ABI. */
+/* Adaptive fallback can use the qualified evaluator when the host installs a
+ * different compact evaluator. Existing installations share the dense DLL. */
 static BOOL CALLBACK load_retained_evaluator(PINIT_ONCE once, PVOID unused, PVOID *result)
 {
     (void)once;
@@ -129,20 +129,25 @@ static BOOL CALLBACK load_retained_evaluator(PINIT_ONCE once, PVOID unused, PVOI
     DWORD length = GetModuleFileNameW(self, path, MAX_PATH);
     if (!length || length >= MAX_PATH) return TRUE;
     wchar_t *basename = wcsrchr(path, L'\\');
-    static const wchar_t filename[] = L"dls_sim_dense.dll";
-    if (!basename || basename + 1 - path + (ptrdiff_t)(sizeof(filename) / sizeof(*filename)) > MAX_PATH) return TRUE;
-    memcpy(basename + 1, filename, sizeof(filename));
-    HMODULE dense = LoadLibraryExW(path, NULL, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
-    if (!dense) return TRUE;
-    uint32_t (*contract)(void) = (uint32_t (*)(void))(uintptr_t)GetProcAddress(dense, "dls_scalar_contract");
-    scalar_entry step = (scalar_entry)(uintptr_t)GetProcAddress(dense, "dls_scalar_step");
-    scalar_entry reorder = (scalar_entry)(uintptr_t)GetProcAddress(dense, "dls_scalar_reorder");
-    if (!contract || !step || !reorder || contract() != (((uint32_t)DLS_IR_ABI_REVISION << 24) | (13u << 16) | 544u)) {
+    static const wchar_t names[][sizeof(L"dls_sim_dense.dll") / sizeof(wchar_t)] = {
+        L"dls_sim_prior.dll", L"dls_sim_dense.dll"
+    };
+    if (!basename || basename + 1 - path + (ptrdiff_t)(sizeof(names[0]) / sizeof(wchar_t)) > MAX_PATH) return TRUE;
+    uint32_t retained_contract = ((uint32_t)DLS_IR_ABI_REVISION << 24) | (13u << 16) | 544u;
+    for (size_t i = 0; i < sizeof(names) / sizeof(*names); i++) {
+        memcpy(basename + 1, names[i], sizeof(names[i]));
+        HMODULE dense = LoadLibraryExW(path, NULL, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (!dense) continue;
+        uint32_t (*contract)(void) = (uint32_t (*)(void))(uintptr_t)GetProcAddress(dense, "dls_scalar_contract");
+        scalar_entry step = (scalar_entry)(uintptr_t)GetProcAddress(dense, "dls_scalar_step");
+        scalar_entry reorder = (scalar_entry)(uintptr_t)GetProcAddress(dense, "dls_scalar_reorder");
+        if (contract && step && reorder && contract() == retained_contract) {
+            retained_step = step;
+            retained_reorder = reorder;
+            break;
+        }
         FreeLibrary(dense);
-        return TRUE;
     }
-    retained_step = step;
-    retained_reorder = reorder;
     return TRUE;
 }
 

@@ -3,6 +3,7 @@ param(
     [Parameter(Mandatory)][string]$HeadlessDirectory,
     [Parameter(Mandatory)][string]$Tta32DcCopy,
     [string]$RetainedDenseDll,
+    [string]$CompactDenseDll,
     [switch]$BuildDensePlugin
 )
 
@@ -11,9 +12,13 @@ $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $headless = (Resolve-Path -LiteralPath $HeadlessDirectory).Path
 $trainingProject = (Resolve-Path -LiteralPath $Tta32DcCopy).Path
 $dense = if ($RetainedDenseDll) { (Resolve-Path -LiteralPath $RetainedDenseDll).Path }
+$compact = if ($CompactDenseDll) { (Resolve-Path -LiteralPath $CompactDenseDll).Path }
 $output = [IO.Path]::GetFullPath($OutputDirectory)
 if ($BuildDensePlugin -and $dense) {
     throw 'Choose either a dense plugin build or an existing dense plugin.'
+}
+if ($compact -and !$dense) {
+    throw 'Supply the adaptive fallback DLL alongside a separate compact evaluator.'
 }
 if (!(Test-Path -LiteralPath (Join-Path $headless 'Dls.Headless.dll') -PathType Leaf)) {
     throw 'HeadlessDirectory must contain a standalone Release build.'
@@ -42,9 +47,14 @@ if ($BuildDensePlugin) {
     Copy-Item -LiteralPath (Join-Path $repo 'native/dls_sim_native.c'),(Join-Path $repo 'native/dls_scalar_effects.inc') -Destination $output
 }
 Copy-Item -LiteralPath $headless -Destination (Join-Path $output 'Headless') -Recurse
+if ($compact) {
+    Copy-Item -LiteralPath $dense -Destination (Join-Path $output 'dls_sim_prior.dll')
+    Copy-Item -LiteralPath $dense -Destination (Join-Path $output 'Headless/dls_sim_prior.dll')
+}
 if ($dense) {
-    Copy-Item -LiteralPath $dense -Destination (Join-Path $output 'dls_sim_dense.dll')
-    Copy-Item -LiteralPath $dense -Destination (Join-Path $output 'Headless/dls_sim_dense.dll')
+    $denseForHost = if ($compact) { $compact } else { $dense }
+    Copy-Item -LiteralPath $denseForHost -Destination (Join-Path $output 'dls_sim_dense.dll')
+    Copy-Item -LiteralPath $denseForHost -Destination (Join-Path $output 'Headless/dls_sim_dense.dll')
 }
 
 $mainTest = Join-Path $repo 'TestData/Projects/MainTest'
