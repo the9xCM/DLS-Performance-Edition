@@ -1,5 +1,8 @@
 #include "dls_ir_abi.h"
 #include <string.h>
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <wchar.h>
 
 #define EXPORT __declspec(dllexport)
 #define DISCONNECTED UINT32_C(0xffff0000)
@@ -11,7 +14,7 @@
 
 enum { INPUTS, BUILTIN, OUTPUTS };
 enum { READY_UNPLANNED, READY_EAGER, READY_REPLAY, READY_FIXED_ORDER };
-enum { GROUP_SAMPLE_FRAMES = 8, SPARSE_MIN_OPERATIONS = 128, SPARSE_RETRY_TICKS = 24 };
+enum { GROUP_SAMPLE_FRAMES = 8, SPARSE_MIN_OPERATIONS = 128, SPARSE_RETRY_TICKS = 24, DENSE_SAMPLE_TICKS = 4 };
 enum { SPARSE_OFF, SPARSE_FORCED, SPARSE_ADAPTIVE };
 enum { NOP = 0, NAND = 1, CLOCK = 3, TRI_STATE = 4, KEY = 5, PULSE = 6, SPLIT4 = 7, SPLIT8_4 = 8,
        SPLIT8 = 9, MERGE4 = 10, MERGE8 = 11, MERGE4_8 = 12, BUZZER = 13, BUS_COPY = 14,
@@ -107,6 +110,42 @@ OFFSET(scalar_context, watch_offsets, 544);
 OFFSET(scalar_context, sparse_state, 576);
 OFFSET(scalar_context, buzzer_note_count, 432);
 
+typedef int32_t (*scalar_entry)(scalar_context *);
+static scalar_entry retained_step;
+static scalar_entry retained_reorder;
+static INIT_ONCE retained_once = INIT_ONCE_STATIC_INIT;
+
+/* A packaged build can keep the qualified dense DLL byte for byte. Search
+ * only beside this module, and require the prefix-compatible scalar ABI. */
+static BOOL CALLBACK load_retained_evaluator(PINIT_ONCE once, PVOID unused, PVOID *result)
+{
+    (void)once;
+    (void)unused;
+    (void)result;
+    HMODULE self;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            (LPCWSTR)(uintptr_t)&load_retained_evaluator, &self)) return TRUE;
+    wchar_t path[MAX_PATH];
+    DWORD length = GetModuleFileNameW(self, path, MAX_PATH);
+    if (!length || length >= MAX_PATH) return TRUE;
+    wchar_t *basename = wcsrchr(path, L'\\');
+    static const wchar_t filename[] = L"dls_sim_dense.dll";
+    if (!basename || basename + 1 - path + (ptrdiff_t)(sizeof(filename) / sizeof(*filename)) > MAX_PATH) return TRUE;
+    memcpy(basename + 1, filename, sizeof(filename));
+    HMODULE dense = LoadLibraryExW(path, NULL, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!dense) return TRUE;
+    uint32_t (*contract)(void) = (uint32_t (*)(void))(uintptr_t)GetProcAddress(dense, "dls_scalar_contract");
+    scalar_entry step = (scalar_entry)(uintptr_t)GetProcAddress(dense, "dls_scalar_step");
+    scalar_entry reorder = (scalar_entry)(uintptr_t)GetProcAddress(dense, "dls_scalar_reorder");
+    if (!contract || !step || !reorder || contract() != (((uint32_t)DLS_IR_ABI_REVISION << 24) | (13u << 16) | 544u)) {
+        FreeLibrary(dense);
+        return TRUE;
+    }
+    retained_step = step;
+    retained_reorder = reorder;
+    return TRUE;
+}
+
 #ifdef DLS_ZEN3_BUILD
 __attribute__((target("arch=x86-64")))
 #endif
@@ -119,7 +158,13 @@ EXPORT uint32_t dls_scalar_contract(void)
         !__builtin_cpu_supports("popcnt"))
         return 0;
 #endif
+    InitOnceExecuteOnce(&retained_once, load_retained_evaluator, NULL, NULL);
     return ((uint32_t)DLS_IR_ABI_REVISION << 24) | (14u << 16) | (uint32_t)sizeof(scalar_context);
+}
+
+EXPORT int32_t dls_scalar_has_retained_evaluator(void)
+{
+    return retained_step != NULL;
 }
 
 static inline int random_bool(ir_context *ir)
@@ -265,11 +310,12 @@ static void materialize_pending_arrivals(scalar_context *ctx)
 static inline int replay_frame(scalar_context *ctx, int lazy_ready, int watch_groups);
 static int replay_sparse_frame(scalar_context *ctx);
 
-static inline void record_dense_sample(scalar_context *ctx, int64_t previous_evaluations)
+static inline void record_dense_sample(scalar_context *ctx, int64_t previous_evaluations, int32_t frames)
 {
-    ctx->sparse_last_gates = (int32_t)(ctx->ir.gate_evaluations - previous_evaluations);
+    int64_t evaluations = ctx->ir.gate_evaluations - previous_evaluations;
+    ctx->sparse_last_gates = (int32_t)(frames == 1 ? evaluations : evaluations / frames);
     if (ctx->sparse_last_gates * INT64_C(8) > ctx->schedule_count) ctx->sparse_samples = 0;
-    else if (ctx->sparse_samples < 2) ctx->sparse_samples++;
+    else if (ctx->sparse_samples < 2) ctx->sparse_samples += frames;
 }
 
 static inline int use_sparse(scalar_context *ctx)
@@ -294,27 +340,48 @@ static inline int can_use_sparse(const scalar_context *ctx)
         (ctx->sparse_policy == SPARSE_FORCED || ctx->schedule_count >= SPARSE_MIN_OPERATIONS);
 }
 
+static inline void invalidate_sparse_after_visit(scalar_context *ctx)
+{
+    if (ctx->sparse_state == 2) ctx->sparse_samples = 0;
+    if (ctx->ready_plan == READY_UNPLANNED) {
+        ctx->sparse_state = 0;
+        ctx->sparse_retry = 0;
+        ctx->sparse_samples = 0;
+    } else if (ctx->sparse_state) ctx->sparse_state = 1;
+}
+
 EXPORT int32_t dls_scalar_reorder(scalar_context *ctx)
 {
+    int sparse = can_use_sparse(ctx);
+    if (retained_reorder && !sparse) return retained_reorder(ctx);
     ir_context *ir = &ctx->ir;
     if (ir->max_steps != 1 || ir->simulation_frame < 0 || ir->simulation_frame == INT32_MAX ||
         (!ctx->reorder_all && ir->simulation_frame % 100 != 0) || ctx->chip_count < 1)
         return 0;
-    if (!ctx->reorder_all && ctx->ready_plan == READY_FIXED_ORDER && ctx->ready_current) {
+    int fixed_order = !ctx->reorder_all && ctx->ready_plan == READY_FIXED_ORDER && ctx->ready_current;
+    if (fixed_order && sparse && use_sparse(ctx)) {
         ir->pcg_state = ctx->frame_seeds[0];
         ir->simulation_frame++;
-        int sparse = can_use_sparse(ctx);
-        if (sparse && use_sparse(ctx)) {
-            int complete = replay_sparse_frame(ctx);
-            ir->real_steps = ir->steps_done = complete;
-            return complete ? 1 : -1;
-        }
+        int complete = replay_sparse_frame(ctx);
+        ir->real_steps = ir->steps_done = complete;
+        return complete ? 1 : -1;
+    }
+    if (retained_reorder) {
+        int64_t before = ir->gate_evaluations;
+        int result = retained_reorder(ctx);
+        if (!fixed_order) invalidate_sparse_after_visit(ctx);
+        if (result > 0) record_dense_sample(ctx, before, 1);
+        return result;
+    }
+    if (fixed_order) {
+        ir->pcg_state = ctx->frame_seeds[0];
+        ir->simulation_frame++;
         int watch_groups = ctx->group_count != 0 && ctx->group_sample_frames >= 0;
         int64_t before = ir->gate_evaluations;
         for (int32_t input = 0; input < ir->root_input_count; input++)
             emit_slot(ctx, ir->root_input_slots[input], ir->root_input_shadow[input], watch_groups);
         int complete = replay_frame(ctx, 1, watch_groups);
-        if (sparse) record_dense_sample(ctx, before);
+        if (sparse && complete) record_dense_sample(ctx, before, 1);
         /* Keep watches maintained by replay. If sampling had disabled
          * them, invalidate the old masks before enabling them again. */
         if (!watch_groups) ctx->group_dirty = UINT64_MAX;
@@ -330,17 +397,13 @@ EXPORT int32_t dls_scalar_reorder(scalar_context *ctx)
 
     int64_t before = ir->gate_evaluations;
     int complete = visit(ctx, 0, ctx->reorder_all);
-    if (ctx->sparse_state == 2) ctx->sparse_samples = 0;
     if (ctx->reorder_all || ctx->swaps != 0) {
         ctx->schedule_count = 0;
         append_schedule(ctx, 0, &ctx->schedule_count);
         ctx->ready_plan = READY_UNPLANNED;
-        ctx->sparse_state = 0;
-        ctx->sparse_retry = 0;
-        ctx->sparse_samples = 0;
     }
-    if (ctx->sparse_state) ctx->sparse_state = 1;
-    if (can_use_sparse(ctx)) record_dense_sample(ctx, before);
+    invalidate_sparse_after_visit(ctx);
+    if (sparse && complete) record_dense_sample(ctx, before, 1);
     ctx->ready_current = complete;
     ctx->group_dirty = UINT64_MAX;
     ctx->group_sample_frames = ctx->group_sample_elided = 0;
@@ -759,10 +822,12 @@ static __attribute__((noinline)) int32_t replay_adaptive_batch(scalar_context *c
 {
     ir_context *ir = &ctx->ir;
     int lazy_ready = ctx->ready_plan >= READY_REPLAY;
+    const uint32_t *seeds = ctx->frame_seeds;
+    int32_t requested = ir->max_steps;
     for (int32_t step = 0; step < ir->max_steps; step++) {
-        ir->pcg_state = ctx->frame_seeds[step];
-        ir->simulation_frame++;
         if (lazy_ready && use_sparse(ctx)) {
+            ir->pcg_state = seeds[step];
+            ir->simulation_frame++;
             if (!replay_sparse_frame(ctx)) return -1;
         } else {
             if (!lazy_ready && ctx->sparse_state == 2) {
@@ -770,8 +835,23 @@ static __attribute__((noinline)) int32_t replay_adaptive_batch(scalar_context *c
                 ctx->sparse_samples = 0;
             }
             int64_t before = ir->gate_evaluations;
+            if (retained_step) {
+                int32_t remaining = requested - step;
+                int32_t sample = remaining < DENSE_SAMPLE_TICKS ? remaining : DENSE_SAMPLE_TICKS;
+                ctx->frame_seeds = seeds + step;
+                ir->max_steps = sample;
+                int32_t complete = retained_step(ctx);
+                ir->max_steps = requested;
+                ctx->frame_seeds = seeds;
+                if (complete <= 0) return -1;
+                record_dense_sample(ctx, before, sample);
+                step += sample - 1;
+                continue;
+            }
+            ir->pcg_state = seeds[step];
+            ir->simulation_frame++;
             if (!replay_dense_frame(ctx, lazy_ready)) return -1;
-            record_dense_sample(ctx, before);
+            record_dense_sample(ctx, before, 1);
         }
         ir->steps_done++;
         ir->real_steps++;
@@ -782,6 +862,8 @@ static __attribute__((noinline)) int32_t replay_adaptive_batch(scalar_context *c
 /* Buffers and all indexes are owned and validated by the IR host. */
 EXPORT int32_t dls_scalar_step(scalar_context *ctx)
 {
+    int sparse = can_use_sparse(ctx);
+    if (retained_step && !sparse) return retained_step(ctx);
     ir_context *ir = &ctx->ir;
     if (ir->max_steps < 1 || ir->max_steps > 99 || ir->simulation_frame < 0 ||
         (ctx->buzzer_notes && ir->max_steps != 1) ||
@@ -791,7 +873,7 @@ EXPORT int32_t dls_scalar_step(scalar_context *ctx)
         ctx->schedule_count > (int64_t)ctx->chip_count * 2)
         return 0;
     if (ctx->ready_plan == READY_UNPLANNED) plan_readiness(ctx);
-    if (can_use_sparse(ctx)) return replay_adaptive_batch(ctx);
+    if (sparse) return replay_adaptive_batch(ctx);
     int lazy_ready = ctx->ready_plan >= READY_REPLAY;
     for (int32_t step = 0; step < ir->max_steps; step++) {
         ir->pcg_state = ctx->frame_seeds[step];
