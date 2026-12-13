@@ -61,6 +61,7 @@ namespace DLS.Core.Simulation.Backends
 		int nativeSparseRetry;
 		int nativeSparseLastGates;
 		int nativeSparseRejectedGates;
+		NativeContextLease nativeContext;
 		bool managedScheduleStale;
 		[UnmanagedFunctionPointer(CallingConvention.Cdecl)]
 		delegate int OrderChoice(int count);
@@ -252,6 +253,8 @@ namespace DLS.Core.Simulation.Backends
 
 		void PrepareNative()
 		{
+			nativeContext?.Dispose();
+			nativeContext = null;
 			nativePins = null;
 			nativeDirtyOwners = null;
 			nativeGateByChip = null;
@@ -399,6 +402,7 @@ namespace DLS.Core.Simulation.Backends
 			nativeSparseLastGates = -1;
 			nativeGroupCount = 0;
 			nativeGroupSampleFrames = nativeGroupSampleElided = 0;
+			if (nativeContext != null) ResetBoundSchedule();
 			for (int i = 0; i < scheduleLength; i++)
 			{
 				ScheduledOperation op = schedule[i];
@@ -415,9 +419,21 @@ namespace DLS.Core.Simulation.Backends
 
 		// Observers and managed execution must see the actual arrival state for
 		// the last completed frame. Ordinary native replay defers derived records.
-		void MaterializeNativeArrivals()
+		unsafe void MaterializeNativeArrivals()
 		{
-			if (nativePendingArrivals == 0) return;
+			if (nativeContext == null) MaterializeNativeArrivals(ref nativePendingArrivals, nativePendingFrame);
+			else
+			{
+				var lease = nativeContext;
+				ref NativeBatch bound = ref lease.Batch->Dense;
+				MaterializeNativeArrivals(ref bound.PendingArrivals, bound.PendingFrame);
+				GC.KeepAlive(lease);
+			}
+		}
+
+		void MaterializeNativeArrivals(ref int pending, int pendingFrame)
+		{
+			if (pending == 0) return;
 			for (int target = 0; target < nativeReadyCounts.Length; target++)
 			{
 				int origin = nativeReadyCounts[target];
@@ -425,10 +441,10 @@ namespace DLS.Core.Simulation.Backends
 				NativePin source = nativePins[~origin];
 				arrivals[target] = new IrPinArrival
 				{
-					LastFrame = nativePendingFrame, Count = 1, LatestSource = source.Id, LatestOwner = source.ParentId
+					LastFrame = pendingFrame, Count = 1, LatestSource = source.Id, LatestOwner = source.ParentId
 				};
 			}
-			nativePendingArrivals = 0;
+			pending = 0;
 		}
 
 		static bool SupportsNative(IrChip chip, IrOpKind op)
@@ -489,7 +505,13 @@ namespace DLS.Core.Simulation.Backends
 			}
 		}
 
-		unsafe void RunNative(int steps, bool audioFrame, bool reorder = false)
+		void RunNative(int steps, bool audioFrame, bool reorder = false)
+		{
+			if (nativeContext == null) RunTransientNative(steps, audioFrame, reorder);
+			else RunBoundNative(steps, audioFrame, reorder, nativeContext);
+		}
+
+		unsafe void RunTransientNative(int steps, bool audioFrame, bool reorder)
 		{
 			if (audioFrame) Audio.InitFrame();
 			for (int i = 0; i < steps; i++) nativeSeeds[i] = (uint)State.Rng.Next();
@@ -541,10 +563,6 @@ namespace DLS.Core.Simulation.Backends
 					result = reorder ? DenseReorder(&batch) : DenseStep(&batch);
 				else
 					result = RunOrderedWorklistBatch(ref batch, reorder);
-				if (reorder) GC.KeepAlive(orderChoice);
-				if (result != steps && result != -1)
-					throw new InvalidOperationException("Native scalar batch rejected its frame bounds.");
-
 				nativeReadyPlan = batch.ReadyPlan;
 				nativeReadyCurrent = batch.ReadyCurrent;
 				nativePendingArrivals = batch.PendingArrivals;
@@ -553,36 +571,46 @@ namespace DLS.Core.Simulation.Backends
 				nativeGroupCount = batch.GroupCount;
 				nativeGroupSampleFrames = batch.GroupSampleFrames;
 				nativeGroupSampleElided = batch.GroupSampleElided;
-				nativeGroupedOperationsAvoided += batch.GroupedOperationsAvoided;
-				State.CanDynamicReorderThisFrame = reorder && State.SimulationFrame % 100 == 0;
-				State.TotalSteps += batch.Ir.SimulationFrame - State.SimulationFrame;
-				State.SimulationFrame = batch.Ir.SimulationFrame;
-				if (reorder)
-				{
-					managedScheduleStale |= State.NeedsOrderPass || batch.Swaps != 0;
-					scheduleLength = batch.ScheduleCount;
-					State.RescheduleCount += batch.Swaps;
-					if (result != -1) State.NeedsOrderPass = false;
-				}
-				State.Pcg.Reseed(batch.Ir.PcgState);
-				State.Pcg.RandomBoolCalls = batch.Ir.PcgBoolCalls;
-				State.GateEvaluations += batch.Ir.GateEvaluations;
-				nativeBatches++;
-				nativeSteps += batch.Ir.RealSteps;
-				if (nativeBuzzerNotes != null)
-				{
-					// Replay even the partial list on a fault. RegisterNote applies the stock
-					// has-input side effect before throwing on an out-of-range pitch.
-					for (int i = 0; i < batch.BuzzerNoteCount; i++)
-					{
-						uint note = notes[i];
-						Audio.RegisterNote((ushort)note, note >> 16);
-					}
-				}
-				if (result == -1) throw new IndexOutOfRangeException();
-				// With no active audio, only the final timestamp of a successful batch is observable.
-				if (audioFrame || State.EnableAudioTiming) State.UpdateAudioState();
+				PublishNativeResult(ref batch, notes, result, steps, audioFrame, reorder);
 			}
+		}
+
+		[MethodImpl(MethodImplOptions.AggressiveInlining)]
+		unsafe void PublishNativeResult(ref NativeBatch batch, uint* notes, int result, int steps, bool audioFrame, bool reorder)
+		{
+			if (reorder) GC.KeepAlive(orderChoice);
+			if (result != steps && result != -1)
+				throw new InvalidOperationException("Native scalar batch rejected its frame bounds.");
+
+			nativeGroupedOperationsAvoided += batch.GroupedOperationsAvoided;
+			State.CanDynamicReorderThisFrame = reorder && State.SimulationFrame % 100 == 0;
+			State.TotalSteps += batch.Ir.SimulationFrame - State.SimulationFrame;
+			State.SimulationFrame = batch.Ir.SimulationFrame;
+			if (reorder)
+			{
+				managedScheduleStale |= State.NeedsOrderPass || batch.Swaps != 0;
+				scheduleLength = batch.ScheduleCount;
+				State.RescheduleCount += batch.Swaps;
+				if (result != -1) State.NeedsOrderPass = false;
+			}
+			State.Pcg.Reseed(batch.Ir.PcgState);
+			State.Pcg.RandomBoolCalls = batch.Ir.PcgBoolCalls;
+			State.GateEvaluations += batch.Ir.GateEvaluations;
+			nativeBatches++;
+			nativeSteps += batch.Ir.RealSteps;
+			if (nativeBuzzerNotes != null)
+			{
+				// Replay even the partial list on a fault. RegisterNote applies the stock
+				// has-input side effect before throwing on an out-of-range pitch.
+				for (int i = 0; i < batch.BuzzerNoteCount; i++)
+				{
+					uint note = notes[i];
+					Audio.RegisterNote((ushort)note, note >> 16);
+				}
+			}
+			if (result == -1) throw new IndexOutOfRangeException();
+			// With no active audio, only the final timestamp of a successful batch is observable.
+			if (audioFrame || State.EnableAudioTiming) State.UpdateAudioState();
 		}
 
 		[MethodImpl(MethodImplOptions.NoInlining)]

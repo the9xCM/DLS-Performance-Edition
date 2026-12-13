@@ -317,6 +317,8 @@ namespace DLS.Core.Simulation.Backends
 			if (useNative) PrepareNative();
 			// A memory-only edit can rebuild the layout without requesting a stock order pass.
 			if (!State.NeedsOrderPass) RebuildSchedule();
+			if (nativeWatchOffsets != null && Environment.GetEnvironmentVariable("DLS_DEV_PERSISTENT_CONTEXT") != "0")
+				BindNativeContext();
 			layoutValid = true;
 		}
 
@@ -463,6 +465,7 @@ namespace DLS.Core.Simulation.Backends
 		{
 			if (disposed) return;
 			disposed = true;
+			nativeContext?.Dispose();
 			topology.Dispose();
 		}
 	}
