@@ -73,3 +73,7 @@ The final ordinary ZHT93 player uses ABI v13 and passed a native gameplay smoke 
 ## Proved periodic replay checkpoint
 
 ABI v13 portable and PGO passed the full stock comparison suite and focused native proof checks. The Unity 6000.0.46f1 player VisualFix-PeriodicOrder passed the isolated ZHT93 play and debugger smoke. The previous player remains available. See HANDOFF.md and TEST_RESULTS.md for reproducible diagnostics, workload limits and measured floors.
+
+## Adaptive campaign verified state
+
+The selected player and native library remain VisualFix-PeriodicOrder and its proved periodic ABI v13 kernel. A forward-only watch proof demonstrated work removal and full-state parity, including live edits, reorder faults and activity shifts. None of its binary variants met the full floor gate. Dense probe backoff and first/repeated arrivals also stopped at performance screening. The engine checkout continues to use proved periodic replay. Profile and validation artifacts are indexed by HANDOFF.md and TEST_RESULTS.md.

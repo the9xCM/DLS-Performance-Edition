@@ -77,3 +77,7 @@ Use the matched Unity trace and deadline-paced player for desktop comparisons. T
 ## Exact fused fanout milestone
 
 Use the retained ordered NAND lowering as a first circuit-specific execution plan. Restrict future static superoperations to proven ordered effects and compare compact descriptor layouts, active-region dispatch and generated straight-line blocks. A LUT may represent a small transition after testing feedback, floating masks, internal readback, and intermediate state. Full-frame progress and PCG and fault boundaries stay the acceptance criteria.
+
+## Adaptive replay after periodic proof
+
+Workload counters show that stable gate evaluation alone does not explain the remaining cost. Profile ordered operation visits, fanout comparisons and pending work before specializing larger circuit regions. Use the forward-watch isolation results as evidence for reducing the amount of work and the failed release timings as a guard against planner and code layout regressions. Preserve native periodic replay as the current baseline. TEST_RESULTS.md holds the active and clock-stopped ZHT93 measurements, dense transition timings and TTA32 floor results.

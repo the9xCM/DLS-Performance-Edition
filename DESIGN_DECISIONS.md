@@ -133,3 +133,9 @@ Dirty marking uses an immutable per-slot map of pure consumer owners. A negative
 ## Periodic scheduling proof
 
 The ordinary planner can prove its fixed order is also safe on a periodic scheduling opportunity. Starting from the derived final readiness, it visits each original child in order and simulates ready events and resets. If any child with earlier siblings is unready, keep the recursive visitor. Check readiness even in the bus case because stock consumes PCG before checking whether a swap is allowed. After the dry walk, each modified readiness counter has passed through its normal reset, so the vector again holds the derived final readiness. A current, proved plan can replay a full periodic tick using the same seed and ordered arrivals. Live topology invalidation and partial-frame faults retain their existing guards and recovery.
+
+## Adaptive proof implications
+
+A sole route writer can propagate changes that are fully read later during its own span. The compiler proved that case by checking the earliest read in the ordered schedule and excluding all root or builtin output writers. It kept feedback, same-operation reads, repeated arrivals and watches owned by other spans. Fault recovery and topology invalidation still clear old proof state. Measured work removal was real on active ZHT93 and both loaded SUBLEQ images, yet the release-shaped variants lost representative floors. Selection remains with the previous adaptive masks and proved periodic replay.
+
+A future route or operation worklist must treat gate dirtiness and delivery obligations separately. Every ordered arrival still participates in arrival identity, conflict and random-number semantics. A write to an earlier operation may remain pending at frame end, even when a later operation can consume the same value in the current frame.

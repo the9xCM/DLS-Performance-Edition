@@ -583,3 +583,43 @@ The initial PGO binary passed 14,658 full stock snapshots per backend, the 470 d
 | NAND rings | 2,456,119 → 1,861,851 | 2,328,320 → 1,485,440 |
 
 The first binary is rejected. It improved some medians but lost representative floors and dense and oscillating throughput. Equal replay work on the oscillating workload motivates a separate identical-binary toggle experiment to distinguish the planner transformation from a code-generation effect. The first matrix and logs are in work/adaptive-forward-floor/paired.log and work/adaptive-forward-watch-pgo. No adaptive trial was installed in the ordinary player.
+
+### Cold planner isolation
+
+Moving the proof pass into a cold out-of-line function kept dispatch and resident memory unchanged. The PGO candidate is 196FAAFC0FB96EF3345D2FB38909254ACDEC61E2D201DB64DCEA5F4A1790ADAD. A separate same-binary diagnostic toggled only the planning pass in three matched rounds. Active ZHT93 gained 10.93% median paired throughput and 7.01% in the paired 100 ms floor. The lowest floor rose from 130,020 to 143,990. The paired dense ALU and NAND rings changed by +0.13% and −0.10% respectively. PrimeSieve throughput improved 2.22% with a 4.81% paired floor loss in this diagnostic. Throughput in TTA32-DC was −1.04%. Reports preserve those results alongside the release-shaped cold binary data.
+
+| Workload | Baseline → cold median SPS | Median 100 ms floor | Lowest 100 ms floor |
+| --- | ---: | ---: | ---: |
+| ZHT93 active | 187,188 → 209,019 | 135,370 → 147,100 | 134,090 → 142,310 |
+| ZHT93 clock stopped | 669,314 → 662,313 | 532,130 → 531,930 | 531,710 → 449,220 |
+| PrimeSieve768 | 132,186 → 136,029 | 104,200 → 128,100 | 94,300 → 105,500 |
+| Factorial69 | 132,749 → 135,740 | 122,900 → 123,800 | 122,700 → 121,900 |
+| MEM-256 | 121,071 → 122,930 | 110,080 → 121,600 | 110,080 → 120,960 |
+| TTA32-DC steady | 103,153 → 105,536 | 94,720 → 98,560 | 94,720 → 90,880 |
+| RAM-sync | 10,010 → 10,060 | 9,600 → 9,600 | 8,960 → 9,600 |
+| ALU-8 dense | 227,792 → 230,268 | — | — |
+| ALU-8 steady | 4,796,652 → 4,798,493 | — | — |
+| NAND rings | 2,489,736 → 2,500,859 | 2,488,960 → 2,499,200 | 1,485,440 → 1,729,280 |
+| BuzzTest dense | 1,085,211 → 1,078,696 | — | — |
+
+The cold headless matrices used three matched pairs. They made identical native-call and gate-evaluation counts per workload, without fallback, skipped or logical-only frames. Loaded CPU and generic timed allocations were zero. Both ZHT93 timing modes recorded 128 bytes per standalone window on both versions. The outlying clock-stopped, TTA32 and Factorial minima require follow-through with longer windows and actual Unity. Tables source work/adaptive-forward-cold-floor/paired.log and work/adaptive-forward-toggle-floor/paired.log.
+
+The cold candidate passed the focused native proof probe and the full portable and PGO development suites, including live edits, startup and periodic fault recovery, and 470 directed dirty/fault snapshots. It matched 572 complete ZHT93 snapshots per active and stalled seed, 506 more with the clock stopped, 306 each on MEM-256 and TTA32-DC, six loaded snapshots per SUBLEQ image, and 4,274 more across dense/held/isolated/dense transitions over two seeds. The transition harness built with zero warnings or errors.
+
+Five repeated 200,000-frame active Unity pairs raised the median 100 ms floor from 140,340 to 154,860 TPS and the lowest from 135,500 to 138,920. Median sustained TPS rose from 149,317 to 164,355, P99/P99.9 were 14.3/95.1 to 13.9/91.9 µs, and sample TPS CV was 2.18% to 2.41%. Each pair matched 197 complete RGB buffers. Four 300,000-frame clock-stopped pairs matched 294 buffers each. Their median throughput was 509,304 to 515,178 and median 100 ms floor 486,915 to 485,525. The minimum was 471,220 to 449,450 and motivated the longer follow-up series.
+
+The loaded diagnostic Unity players again matched full final state after 819,200 timed frames per program and 2,276 retired instructions. PrimeSieve rose from 106,908.8 to 113,444.1 TPS and Factorial from 108,805.6 to 111,846.1. This is one desktop pair per image. Each timed desktop frame executed natively with one call, no managed stepping allocations, no fallback and no skipped or logical-only steps. Logs and raw arrays are in work/zht93-acquisition/desktop-adaptive-forward-* and dls-campaign/DesktopTrace-Dec12-Results/native-AdaptiveForward-desktop.log.
+
+The long idle comparison contained five 1,000,000-frame Unity pairs. Exact RGB matched 978 buffers per pair. Median TPS was 523,699 to 516,182, median 100 ms floor 493,470 to 482,590 and lowest 406,920 to 463,590. Follow-up standalone idle gained 1.03% paired TPS and 1.56% paired floor. Five 262,144-frame TTA32-DC pairs measured a 0.82% paired throughput loss and a 4.65% paired floor loss. Its worst floor was 82,560 to 78,720. The 524,288-frame ring follow-up varied by −1.08% paired throughput and −0.74% paired floor. The cold release-shaped binary stays isolated while the repeated TTA32 floor change is investigated. It is not installed in the ordinary player.
+
+### Adaptive follow-up screens
+
+Two further source trials built as ABI v13 PGO and each ran three matched rounds against proved periodic replay. Native frame, call and actual gate counts matched in all compared workloads. Neither advanced frames logically or fell back. Performance screening stopped before full qualification.
+
+- Dense probe backoff keeps an already selected ungrouped replay for up to four proved periodic boundaries when at least half the built-ins evaluate in the boundary frame. It re-arms immediately on a sparse boundary and invalidates watches before use. Dense ALU gained 4.20% paired sustained throughput, and TTA32-DC gained 2.84% throughput and 4.58% floor. The lowest PrimeSieve floor fell from 121,400 to 102,900 TPS and MEM-256 fell from 116,480 to 104,960. Rings gained 3.74% paired floor with a lower worst sample (2,405,760 to 2,172,160). The broad candidate stays isolated. Source and raw pairs are work/adaptive-dense-probe-source and work/adaptive-dense-probe-floor/paired.log.
+- Repeated-arrival classification records the first delivery at plan time and leaves RNG draw order, count and identity updates on every ordered arrival. Exact ordinal tags avoid repeated frame-tag reads and writes on the established order. MEM-256 lost 10.83% paired sustained and 10.16% floor. RAM-sync lost 5.05% and 6.67%, and both loaded CPU images lost throughput and floor. Reject. Work/adaptive-fixed-arrivals-source and work/adaptive-fixed-arrivals-floor/paired.log retain the experiment.
+
+
+The last forward-watch variant moved all readiness planning out of the hot step function and used the same proof. Three matched PGO rounds gained 13.08% paired active-ZHT93 throughput and 8.10% paired floor. Factorial69's paired floor fell 5.13%, MEM-256's 2.66%, and TTA32-DC's 4.49%. The lowest TTA32 floor fell from 91,520 to 69,120 TPS. The result closes this release screen. The tested binary and raw matrix are work/adaptive-forward-separated-pgo and work/adaptive-forward-separated-floor/paired.log. No forward-watch, dense-backoff or repeated-arrival variant entered the production branch.
+
+The mode-transition diagnostic alternated dense input updates, held inputs and an isolated update over 500 epochs, totaling 361,500 native frames and 43,556,349 gate evaluations in every run. All three trials per binary recorded zero timed bytes. The retained sampler first elided scheduled work 45 frames after the hold started at the median and 94 frames at P99. Dense probe backoff moved these to 50 and 101 frames. Forward-watch alone kept 45 and 94. The backoff reduced the median run's mean dense step service from 5.270 to 5.131 µs while increasing held service from 0.650 to 0.665 µs. This did not offset the broader performance losses. Raw results are in work/adaptive-mode-timing/paired.log.

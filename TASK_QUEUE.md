@@ -98,3 +98,9 @@ Keep the focused carried-readiness and bus-exclusion diagnostic with the fixed-o
 ## Adaptive replay campaign
 
 Use proved periodic replay as the baseline. Start with measured span occupancy, ordered deliveries, changed routes and per-frame gate density in active and idle CPU cases. Screen forward-only self-watch removal with unchanged span geometry. A sole delivery may omit its writer span's bit only if every read occurs later and the destination has no other writer. Keep the dense guard, all feedback watches and other spans' watches. Record performance and full-state parity before selecting the next approach.
+
+## Adaptive continuation after floor screening
+
+1. Use d5f63f8 and its qualified Unity PGO plugin as the common comparison point. Keep raw 100 ms windows alongside throughput and counts.
+2. Investigate ordered sparse worklists with a dense fallback using the measured clean-visit distribution. Separate later-this-tick operations from next-tick operations. Preserve readiness publication, edit and fault reconstruction, and all per-frame reseeds and ordered PCG draws.
+3. Forward-only watch removal, dense recheck backoff and classified repeated arrivals remain isolated. Resume any rejected design only with a distinct implementation or new evidence. The same-binary watch test provides a control for compiler-layout effects.
