@@ -787,3 +787,197 @@ Each long trial evaluated 12,582,912 ticks, 440,404 native calls and 905,969,664
 | Byte-identical candidate binaries, toggle inert on this path | 5 | −0.42% | 2,420,480 to 2,386,560 | 2,081,920 to 1,950,720 | +0.49% |
 
 The initial 15.92% paired floor loss did not recur. The full release comparison still recorded a lower single worst interval on the candidate, and per-arm minimums moved in both directions across the controlled runs. The release gate uses the matched paired result alongside the retained dense path and the unchanged work counts. Absolute ring troughs remain a measurement uncertainty. Raw paired logs and summaries are in `work/native-core-rings-release`, `work/native-core-rings-long`, and `work/native-core-rings-identical`.
+
+---
+
+# Feedback Ring Floor Stabilization test results
+
+The release control is Native Simulation Core Consolidation at `a0be07ca2202bfe4a64e07fcaead60ad7ee6dabe`. The candidate source checkpoint is `6f791448b31cea3a130dc89f2628e74e94336431`. The experiment holds the adaptive DLL and managed core byte-identical to the release. The changed ABI 13 dense plugin has SHA-256 `9D0879E2169463C7217D666400752729ABB3FDAF334AE8472502FB36FA33B192`. The source-checkpoint rebuild matched the measured plugin's `.text`, `.rdata`, `.pdata`, and `.xdata` section hashes. The entire file checksums differ between builds.
+
+## Attribution
+
+Byte-identical controls alternated run order with identical seeds and work. Five short-ring A/A pairs varied by +0.36% paired throughput and −1.43% paired floor. Long-ring A/A floor varied by −1.19% and p05 by −5.47%. A large mixed case varied by +6.32% on its paired floor in the short trials. No data points were trimmed.
+
+Default .NET tiering caused a reproducible startup throughput ramp in the controls. Turning it off raised paired floors by 17.12% on compact rings, 12.90% on long rings, and 144.91% on the small single ring. It lowered the absolute worst compact window from 2,060,160 to 1,873,920 TPS, so this control left residual variation. The 100 ms diagnostics capture completed ticks, QPC boundaries, OS thread time, and CPU cycle counts. CPU cycles are used as relative work and scheduling evidence, with no conversion to wall time. [Microsoft GetThreadTimes](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getthreadtimes) · [Microsoft QueryThreadCycleTime](https://learn.microsoft.com/en-us/windows/win32/api/realtimeapiset/nf-realtimeapiset-querythreadcycletime)
+
+With tiering off, instruction-pointer sampling placed 98.1% of compact-ring samples, 99.8% of the large independent and linked samples, and 98.9% of mixed samples in the retained dense DLL. Disassembly showed hot dirty-bit tests, summary updates, and target loads. The offset distribution concentrated within native replay while adaptive dispatch accounted for only a few samples on the large cases. The sampling traces were excluded from throughput comparisons because the sampler interrupts the execution thread. Windows denied the requested system profiling privilege, leaving hardware cache and branch-miss attribution unverified. Raw records are in `work/feedback-ring-baseline`, `work/feedback-ring-tiered`, `work/feedback-ring-ip`, and `work/feedback-ring-etw`.
+
+## Stock correctness
+
+| Verification | Result |
+| --- | --- |
+| Native proof and full development suite | Passed. The L0 lookup preserves L1 summaries when the last dirty bit is consumed. Stock checks cover propagation, memory, clocks, keyboard, RNG, audio, and display. |
+| Synthetic and MainTest | 14,008 synthetic and 650 MainTest full snapshots per backend. |
+| Dirty schedule, fault prefix, and live editing | 470 directed dirty/fault snapshots. Startup and periodic faults, live editing, and recovery passed. |
+| ZHT93 | 572 full snapshots for each seed 21, 113, and −71237. A further 506 snapshots matched while the clock was stopped. |
+| MEM-256, RAM-sync, TTA32-DC, and TTA32-SC | 306 stock snapshots per workload. |
+| PrimeSieve768 and Factorial69 | Six full stock checkpoints per image, including verified program loads and instruction progress. |
+| Dense, held, isolated, and renewed dense execution | 4,274 full-state comparisons. |
+| Feedback topology and execution-mode matrix | 11,610 full snapshots across six topologies, three seeds, and automatic, disabled, and forced worklist policies. The initial per-tick captures observed sustained output changes, and later comparisons included unobserved batches and input transitions. |
+| Directed audit across policies | 105 full-state snapshots per policy, including pending arrivals, direct overwrites, topology edits, and recoverable faults. |
+
+The complete logs are in `work/feedback-ring-full-parity`.
+
+## Established Windows Unity workloads
+
+The release arms used the same Windows diagnostic executable and managed assemblies. Only the dense DLL changed. Paired floor is the median relative change of each pair's lowest complete 100 ms window. The lowest floor is the minimum across all accepted trials in that arm.
+
+| Workload | Pairs | Median TPS | Paired TPS | Median 100 ms floor | Lowest 100 ms floor | Paired floor |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| ZHT93 active | 5 | 184,465 to 190,279 | −0.25% | 168,300 to 170,040 | 156,520 to 160,480 | −0.34% |
+| ZHT93 stopped | 5 | 690,656 to 708,279 | +1.39% | 616,700 to 663,630 | 593,350 to 593,960 | +3.21% |
+| ZHT93 active, 10,000 TPS cap | 2 | 10,000 to 10,000 | Flat | 10,000 to 9,995 | 10,000 to 9,990 | −0.05% |
+| PrimeSieve768, first comparison | 3 | 169,674 to 170,937 | −1.24% | 154,880 to 151,040 | 149,120 to 147,200 | −2.48% |
+| Factorial69, first comparison | 3 | 167,135 to 165,245 | +0.08% | 149,760 to 154,880 | 146,560 to 145,280 | +5.68% |
+
+Each active, stopped, and capped pair matched 197, 978, and 99 complete RGB buffers, respectively. Both programmed workloads matched the full final state and 2,276 retired instructions per arm over 819,200 evaluated native ticks. The PrimeSieve768 floor prompted a fresh paired comparison. Raw evidence is in `work/feedback-final-unity-active`, `work/feedback-final-unity-idle`, `work/feedback-final-unity-cap`, and `work/feedback-final-unity-loaded`.
+
+## Established standalone matrix
+
+Each row used five interleaved release pairs. Both arms had the same managed and adaptive binaries and the default runtime settings.
+
+| Workload | Median TPS | Paired TPS | Median 100 ms floor | Lowest 100 ms floor | Paired floor |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ZHT93 active | 237,412 to 236,543 | −0.05% | 169,100 to 169,920 | 163,530 to 167,340 | +0.87% |
+| ZHT93 stopped | 947,836 to 951,778 | +0.07% | 768,100 to 760,370 | 703,180 to 754,340 | −0.24% |
+| PrimeSieve768 | 209,145 to 210,883 | +0.70% | 199,000 to 198,700 | 187,600 to 194,500 | +0.15% |
+| Factorial69 | 201,566 to 205,108 | +1.02% | 188,400 to 191,200 | 164,000 to 184,100 | +0.64% |
+| MEM-256 | 284,477 to 283,591 | +0.21% | 277,760 to 279,680 | 270,080 to 272,000 | +0.23% |
+| RAM-sync | 28,753 to 28,842 | +0.69% | 27,520 to 27,520 | 26,880 to 26,240 | +2.33% |
+| TTA32-DC | 299,273 to 298,334 | +0.29% | 276,480 to 268,160 | 248,960 to 259,840 | −5.32% |
+| TTA32-SC | 397,533 to 397,177 | −0.90% | 371,840 to 366,720 | 368,640 to 340,480 | −2.72% |
+| Dense ALU-8 | 236,886 to 249,164 | +6.02% | 209,280 to 225,920 | 176,640 to 219,520 | +11.31% |
+| Steady ALU-8 | 11,363,243 to 11,300,514 | +0.38% | 10,789,760 to 10,836,480 | 10,586,880 to 10,739,200 | +0.57% |
+| Switching ALU-8 | 4,481,441 to 4,466,521 | −0.33% | 4,265,600 to 4,281,600 | 4,087,680 to 4,183,040 | +0.98% |
+| Dense ADDER-8 | 654,491 to 688,509 | +5.20% | 505,600 to 529,920 | 499,840 to 522,240 | +5.21% |
+| ADD-OSC | 2,591,389 to 2,864,817 | +9.04% | 2,430,080 to 2,651,520 | 2,421,120 to 2,103,680 | +7.45% |
+| BuzzTest | 1,463,266 to 1,453,688 | −0.58% | 313,600 to 309,760 | 304,000 to 305,920 | −0.81% |
+
+Dense-to-held recovery stayed at exactly three ticks at P50 and P99 with identical native tick and gate counts. Its paired dense mean time improved 4.49%, and held mean time moved by +0.47%. The TTA32 floor losses prompted longer release and byte-identical comparisons. Raw data is in `work/feedback-final-full-headless`.
+
+## Feedback on the Windows Unity simulation worker
+
+Five alternating-order pairs per topology used uncapped one-tick Unity advances with the normal live project, visual sync, and simulation worker. Each of the 30 output traces showed oscillation and matched its paired reference exactly. The workload was validated at 4,194,304 ticks for the single ring, 2,097,152 for compact rings, 1,048,576 for long and mixed networks, and 524,288 for independent and linked networks. These generated projects supplement the established gameplay and programmed routes above. The p05 column is the paired change in each trial's fifth percentile of complete 100 ms throughput windows. CV is the population coefficient of variation of trial-average TPS.
+
+| Topology | Median TPS | Paired TPS | Paired p05 | Median 100 ms floor | Lowest 100 ms floor | Paired floor | TPS CV |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Compact ADD-OSC | 853,472 to 927,665 | +4.92% | +10.06% | 689,380 to 787,990 | 675,470 to 611,260 | +16.66% | 2.82% to 2.72% |
+| Single short ring | 1,407,427 to 1,432,288 | +1.77% | +0.89% | 1,222,750 to 1,225,920 | 1,097,350 to 1,182,030 | +0.26% | 1.95% to 0.44% |
+| Long rings | 530,831 to 562,774 | +6.59% | +8.35% | 457,640 to 480,100 | 418,830 to 470,770 | +8.35% | 1.03% to 1.78% |
+| Large independent rings | 204,359 to 222,750 | +7.60% | +12.53% | 173,660 to 195,110 | 155,980 to 191,140 | +10.24% | 3.60% to 2.85% |
+| Linked feedback networks | 183,435 to 201,539 | +9.25% | +12.08% | 159,880 to 175,710 | 144,070 to 164,820 | +10.63% | 5.51% to 3.36% |
+| Mixed feedback and quiet logic | 577,467 to 621,873 | +7.35% | +10.01% | 498,920 to 555,920 | 419,230 to 473,720 | +10.01% | 2.39% to 3.28% |
+
+The lowest compact candidate window was the first interval of its trial. It was charged 78.125 ms of thread CPU time, with a similar measured thread-cycle count to that trial's median window. The other paired and lower-percentile values improved. This isolated trough remains included. Raw traces, thread accounting, and exact output comparisons are in `work/feedback-final-unity-rings-verified`.
+
+Five Windows player A/A trials per network used identical binaries, with the same output and instrumentation. The compact A/A comparison moved −2.22% in throughput, −7.06% at p05, and −4.49% on the paired floor. Absolute lowest intervals were 673,220 and 674,420 TPS. Long-ring A/A moved +0.72% in throughput and +1.83% at p05 and the paired floor. Its absolute lowest intervals were 386,450 and 459,570 TPS. These traces are in `work/feedback-final-unity-aa-verified`.
+
+## Guard-load follow-up on the shared replacement
+
+The short TTA32-DC minimum occurred in the first three windows of every trial on each arm. The within-run median window throughput was 301,440 to 304,320 TPS. Five 1,048,576-tick pairs with a 131,072-tick warm-up and tiering disabled measured a −0.65% DC paired floor. Its long byte-identical comparison moved +0.65%. The corresponding SC floors were +0.00% for the release comparison and +2.12% for the byte-identical control. The short TTA32 floor reductions were not reproduced. Both original minima and long comparisons are retained.
+
+| Actual Windows Unity repeat | Pairs | Median TPS | Paired TPS | Median 100 ms floor | Lowest 100 ms floor | Paired floor |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| PrimeSieve768 | 5 | 172,083 to 170,324 | −0.36% | 157,440 to 151,680 | 149,120 to 145,920 | −3.12% |
+| Factorial69 | 5 | 167,806 to 167,919 | +0.07% | 150,400 to 155,520 | 135,040 to 140,160 | +3.40% |
+
+Every PrimeSieve768 pair in both series had a lower candidate floor, even though its mean throughput and core time varied in both directions. That reproducible regression withheld the shared replacement from release. The split candidate keeps the previous dense peer for adaptive fallback and uses direct lookup on the existing compact path.
+
+## Split candidate guard loads
+
+The refined implementation is `e6dec50c1eae1888a8ef042d62fd8d751d11d90e`. Its primary DLL SHA-256 is `E1894CFEF4B24BB04B84A54450575F7EA3ADFE89B62B91DFA430F0EBA32779DC`. It still uses the screened compact plugin. `dls_sim_prior.dll` is the byte-identical old dense plugin with SHA-256 `38C34FD59AE9809E10F4283E7F2B69AE8DF4269B0CAEFC526390810F40EEB921`. The native loader probe verified both adaptive exports bind to the prior DLL when present and to the shared dense DLL in the two-plugin layout.
+
+| Actual Windows Unity, split candidate | Pairs | Median TPS | Paired TPS | Median 100 ms floor | Lowest 100 ms floor | Paired floor |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| PrimeSieve768 | 5 | 168,550 to 173,428 | +1.11% | 146,560 to 155,520 | 131,200 to 154,240 | +8.48% |
+| Factorial69 | 5 | 168,670 to 166,374 | −1.48% | 151,040 to 151,680 | 148,480 to 147,840 | +0.85% |
+
+The matched full program states included 2,276 retired instructions per image and arm over 819,200 native ticks. The shared replacement's PrimeSieve768 floor regression did not recur. The control in this run had one unusually low interval, which is included. Raw data is in `work/feedback-split-unity-loaded`.
+
+## Split Windows Unity qualification
+
+These trials used the exact three-DLL split package. Every one of the 18 feedback pairs matched its oscillating output trace. The gains from the earlier shared replacement are recorded above for comparison.
+
+| Topology | Pairs | Median TPS, control to split | Paired TPS | Paired p05 | Median 100 ms floor | Lowest 100 ms floor | Paired floor | TPS CV |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Compact ADD-OSC | 3 | 859,244 to 866,800 | +1.80% | −1.30% | 748,450 to 741,420 | 690,210 to 633,670 | +2.98% | 1.32% to 3.01% |
+| Single short ring | 3 | 1,434,157 to 1,419,452 | −1.48% | +0.14% | 1,254,870 to 1,234,190 | 1,234,900 to 1,215,640 | −1.56% | 1.51% to 1.42% |
+| Long rings | 3 | 528,723 to 565,678 | +5.53% | +7.28% | 433,140 to 479,890 | 431,460 to 464,680 | +7.28% | 2.05% to 2.16% |
+| Large independent rings | 3 | 205,758 to 212,092 | +4.27% | +3.18% | 183,160 to 191,550 | 175,980 to 178,930 | +2.44% | 1.10% to 1.28% |
+| Linked feedback networks | 3 | 187,145 to 188,832 | −0.83% | +2.75% | 159,680 to 166,760 | 157,030 to 153,700 | +1.81% | 1.14% to 6.99% |
+| Mixed feedback and quiet logic | 3 | 559,057 to 587,957 | +4.34% | +19.62% | 424,170 to 511,770 | 408,780 to 507,410 | +19.62% | 8.87% to 0.78% |
+
+Compact ADD-OSC earned a longer follow-up because the short paired gain coincided with a lower p05 and absolute low. The linked gains were smaller than in the shared replacement. The mixed control included a low-throughput trial. Raw results are in `work/feedback-split-unity-rings`.
+
+| ZHT93, split candidate | Pairs | Median TPS | Paired TPS | Median 100 ms floor | Lowest 100 ms floor | Paired floor |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Active | 5 | 188,698 to 185,267 | −1.29% | 177,370 to 172,410 | 173,420 to 158,150 | −3.69% |
+| Stopped | 5 | 691,647 to 698,813 | +1.98% | 621,080 to 656,590 | 489,030 to 598,930 | −2.00% |
+| Active, 10,000 TPS cap | 2 | 10,000 to 10,000 | Flat | 10,000 to 10,000 | 10,000 to 10,000 | Flat |
+
+All ZHT93 pairs matched complete RGB buffers. Active ZHT93 was lower on the 100 ms floor in all five pairs, with a much smaller −0.62% paired change in the 250 ms floor. A targeted repeat and byte-identical Windows control are required before release selection.
+
+## Split standalone matrix
+
+Five interleaved pairs ran each workload. The staging audit verified the prior DLL in every candidate host and its absence in the controls. These are standalone measurements.
+
+| Workload | Median TPS, control to split | Paired TPS | Median 100 ms floor | Lowest 100 ms floor | Paired floor |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ZHT93 active | 235,786 to 232,930 | −1.47% | 169,050 to 167,770 | 167,820 to 167,170 | −0.76% |
+| ZHT93 stopped | 937,461 to 943,662 | +0.65% | 751,740 to 757,950 | 750,010 to 746,450 | +0.99% |
+| PrimeSieve768 | 211,205 to 208,268 | +0.60% | 201,600 to 200,500 | 187,400 to 181,100 | −0.20% |
+| Factorial69 | 201,400 to 203,369 | +1.16% | 191,000 to 196,200 | 188,400 to 193,000 | +2.39% |
+| MEM-256 | 283,467 to 281,441 | −0.57% | 278,400 to 275,200 | 254,080 to 264,320 | −1.59% |
+| RAM-sync | 28,491 to 28,800 | +1.10% | 27,520 to 27,520 | 26,880 to 26,240 | −2.22% |
+| TTA32-DC | 301,048 to 295,026 | −2.00% | 280,960 to 286,080 | 279,040 to 241,920 | +0.23% |
+| TTA32-SC | 401,162 to 390,983 | −2.10% | 381,440 to 371,200 | 368,000 to 366,720 | −1.53% |
+| Dense ALU-8 | 237,072 to 239,047 | +0.47% | 215,040 to 220,800 | 211,200 to 218,880 | +2.68% |
+| Steady ALU-8 | 11,319,691 to 11,341,175 | +0.01% | 10,768,000 to 10,812,800 | 7,715,840 to 9,992,320 | +0.87% |
+| Switching ALU-8 | 4,447,223 to 4,493,104 | +0.44% | 4,176,000 to 4,230,400 | 4,128,640 to 3,536,000 | −1.13% |
+| Dense ADDER-8 | 654,134 to 690,958 | +5.41% | 504,320 to 525,440 | 494,720 to 517,120 | +3.79% |
+| ADD-OSC | 2,632,494 to 2,752,926 | +4.91% | 2,469,760 to 2,624,000 | 2,416,640 to 2,026,240 | +7.00% |
+| BuzzTest | 1,481,401 to 1,463,461 | −1.73% | 316,160 to 317,440 | 315,520 to 311,040 | −0.20% |
+
+Dense-to-held recovery matched the control at three ticks at P50 and P99. Work counts matched and there were zero no-elision epochs. The raw matrix is in `work/feedback-split-headless`.
+
+### Standalone feedback topologies
+
+Five more pairs per topology exercised the split path with default tiering and measured all windows after the same warm-up in both arms. These controls complement the Windows Unity trials.
+
+| Topology | Median TPS | Paired TPS | Paired p05 | Median 100 ms floor | Lowest 100 ms floor | Paired floor | TPS CV |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Compact ADD-OSC | 2,544,097 to 2,742,766 | +6.95% | +8.40% | 2,058,880 to 2,240,640 | 2,027,520 to 2,024,320 | +4.64% | 2.13% to 1.44% |
+| Single short ring | 33,708,739 to 34,725,269 | +3.27% | +2.56% | 15,881,600 to 16,355,200 | 15,018,240 to 15,304,320 | +2.56% | 1.19% to 1.21% |
+| Long rings | 1,003,207 to 1,074,322 | +6.10% | +4.80% | 884,480 to 935,680 | 780,800 to 796,160 | +4.80% | 1.18% to 2.20% |
+| Large independent rings | 310,854 to 309,446 | +0.13% | −1.25% | 267,520 to 265,600 | 241,280 to 204,160 | −1.19% | 4.73% to 2.58% |
+| Linked feedback networks | 266,823 to 271,470 | +0.89% | +0.96% | 264,320 to 264,960 | 210,560 to 204,800 | +0.96% | 8.87% to 9.91% |
+| Mixed feedback and quiet logic | 1,081,163 to 1,089,602 | +0.14% | +1.75% | 951,040 to 967,680 | 890,880 to 948,480 | +1.75% | 2.21% to 0.94% |
+
+Raw windows and binary identities are in `work/feedback-split-rings`. Compact and long improvements persist on the standalone host. Larger networks kept their qualified adaptive fallback. Absolute troughs still varied.
+
+## Ordinary Windows player smoke
+
+The fresh ordinary player verified all three DLL hashes. On a copied ZHT93 project, the stock frontend rendered the circuit, paused at 0, advanced to exactly 1 with Space, and resumed with Ctrl+Space. Pressing C started the circuit clock and displayed the moving Pong state. The log shows DirectIR readback with 49 bound chips. Alt+F4 closed the process with exit code 0. See `work/feedback-ring-split-ordinary-smoke-resumed.log` and `work/feedback-ring-split-ordinary-smoke-exit.txt`.
+
+## Exact split-package stock parity
+
+The corrected general stock run used the verified three-DLL layout in all six hosts. Each backend matched 14,008 synthetic and 650 MainTest snapshots. The remaining parity checks included 470 dirty and fault snapshots, the three ZHT93 active seeds and stopped clock, six programmed checkpoints for each program, four memory and TTA workloads, and 4,274 mode-transition snapshots. Propagation, live editing, pending arrivals, and fault recovery matched stock. The existing exact-package policy runs also passed 11,610 feedback snapshots across 54 cases and three 105-snapshot directed audits. Raw logs are in `work/feedback-split-stock-package` and `work/feedback-split-policy-stock-run.log`.
+
+## Split ZHT93 floor follow-up
+
+| Active Unity comparison | Pairs | Median TPS | Paired TPS | Median 100 ms floor | Lowest 100 ms floor | Paired floor |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Qualified control to split, repeat | 5 | 182,529 to 187,813 | +2.89% | 164,300 to 174,090 | 137,220 to 154,480 | +3.01% |
+| Byte-identical qualified control | 5 | 178,492 to 184,640 | +2.07% | 160,980 to 160,040 | 145,550 to 155,050 | +1.26% |
+
+Across all ten release pairs, paired changes were +0.33% TPS, −1.13% at the 100 ms floor, and −0.03% at the 250 ms floor. The initial 100 ms loss reversed on the repeat, and the magnitude of the pooled shift falls within the byte-identical trials, which ranged from −3.68% to +9.96%. The initial and repeat comparisons both matched all RGB data. Raw evidence is in `work/feedback-split-unity-active-repeat` and `work/feedback-split-unity-active-aa`.
+
+## Longer compact-ring Unity comparison and release decision
+
+Five additional interleaved pairs evaluated 4,194,304 interactive native ticks per arm. Every pair matched oscillating output exactly. Native calls, evaluated ticks, and fallback counts matched.
+
+| Topology | Median TPS | Paired TPS | Paired p05 | Median 100 ms floor | Lowest 100 ms floor | Paired floor | TPS CV |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Compact ADD-OSC, longer runs | 851,467 to 915,399 | +10.73% | +8.86% | 698,500 to 765,750 | 585,850 to 707,000 | +9.06% | 2.03% to 4.84% |
+
+The longer Unity pairs confirm the short paired compact gain and show an improvement in both p05 and the absolute low. The original short-run candidate low of 633,670 TPS remains in the record. The split configuration qualifies with sustained compact and long-ring gains, the recovered PrimeSieve768 floor, exact stock semantics through mode transitions, and the verified Windows smoke. Individual troughs still vary by series, and some hardware-level causes remain unresolved. Raw intervals and output checks are in `work/feedback-split-unity-compact-long`. The campaign-wide gate results are in `work/feedback-ring-qualification-status.log`.
