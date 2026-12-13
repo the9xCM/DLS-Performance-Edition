@@ -1,0 +1,21 @@
+--- a/dls_sim_native.c
++++ b/dls_sim_native.c
+@@ -130,13 +130,12 @@
+ static inline int take_dirty(scalar_context *ctx, int32_t chip)
+ {
+     int32_t word = chip >> 6;
+-    uint64_t *parent = ctx->ir.l1_summary + (word >> 6);
+-    uint64_t member = UINT64_C(1) << (word & 63);
+-    if (!(*parent & member)) return 0;
+     uint64_t *dirty = ctx->ir.l0_dirty + word;
+     uint64_t bit = UINT64_C(1) << (chip & 63);
+-    if (!(*dirty & bit)) return 0;
+-    *dirty &= ~bit;
+-    if (!*dirty) *parent &= ~member;
++    uint64_t bits = *dirty;
++    if (!(bits & bit)) return 0;
++    bits &= ~bit;
++    *dirty = bits;
++    if (!bits) ctx->ir.l1_summary[word >> 6] &= ~(UINT64_C(1) << (word & 63));
+     return 1;
+ }
