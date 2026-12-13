@@ -12,6 +12,7 @@
 enum { INPUTS, BUILTIN, OUTPUTS };
 enum { READY_UNPLANNED, READY_EAGER, READY_REPLAY, READY_FIXED_ORDER };
 enum { GROUP_SAMPLE_FRAMES = 8 };
+enum { WATCH_NONE, WATCH_GROUPS, WATCH_SPARSE };
 enum { NOP = 0, NAND = 1, CLOCK = 3, TRI_STATE = 4, KEY = 5, PULSE = 6, SPLIT4 = 7, SPLIT8_4 = 8,
        SPLIT8 = 9, MERGE4 = 10, MERGE8 = 11, MERGE4_8 = 12, BUZZER = 13, BUS_COPY = 14,
        RAM8 = 15, ROM256X16 = 16, DISPLAY_RGB = 17, DISPLAY_DOT = 18 };
@@ -65,6 +66,11 @@ typedef struct {
     int64_t grouped_operations_avoided;
     int32_t group_sample_elided;
     const int32_t *dirty_owners;
+    int32_t *watch_offsets;
+    int32_t *watch_operations;
+    uint64_t *schedule_dirty;
+    uint64_t *schedule_required;
+    int32_t sparse_state;
 } scalar_context;
 
 SIZE(scalar_operation, 16);
@@ -73,7 +79,7 @@ SIZE(scalar_arrival, 16);
 SIZE(scalar_memory, 8);
 SIZE(scalar_chip, 48);
 SIZE(scalar_group, 8);
-SIZE(scalar_context, 544);
+SIZE(scalar_context, 584);
 OFFSET(scalar_context, schedule, 296);
 OFFSET(scalar_context, frame_seeds, 344);
 OFFSET(scalar_context, schedule_count, 360);
@@ -92,6 +98,8 @@ OFFSET(scalar_context, group_watch, 488);
 OFFSET(scalar_context, grouped_operations_avoided, 520);
 OFFSET(scalar_context, group_sample_elided, 528);
 OFFSET(scalar_context, dirty_owners, 536);
+OFFSET(scalar_context, watch_offsets, 544);
+OFFSET(scalar_context, sparse_state, 576);
 OFFSET(scalar_context, buzzer_note_count, 432);
 
 #ifdef DLS_ZEN3_BUILD
@@ -106,7 +114,7 @@ EXPORT uint32_t dls_scalar_contract(void)
         !__builtin_cpu_supports("popcnt"))
         return 0;
 #endif
-    return ((uint32_t)DLS_IR_ABI_REVISION << 24) | (13u << 16) | (uint32_t)sizeof(scalar_context);
+    return ((uint32_t)DLS_IR_ABI_REVISION << 24) | (14u << 16) | (uint32_t)sizeof(scalar_context);
 }
 
 static inline int random_bool(ir_context *ir)
@@ -151,11 +159,23 @@ static inline int is_builtin(int32_t kind)
     return kind == BUILTIN || kind < 0;
 }
 
+static inline void invalidate_watch(scalar_context *ctx, int32_t slot, int watch)
+{
+    if (watch == WATCH_GROUPS) {
+        ctx->group_dirty |= ctx->group_watch[slot];
+    } else if (watch == WATCH_SPARSE) {
+        for (int32_t i = ctx->watch_offsets[slot], end = ctx->watch_offsets[slot + 1]; i < end; i++) {
+            int32_t operation = ctx->watch_operations[i];
+            ctx->schedule_dirty[operation >> 6] |= UINT64_C(1) << (operation & 63);
+        }
+    }
+}
+
 static inline void emit_slot(scalar_context *ctx, int32_t slot, uint32_t value, int watch_groups)
 {
     if (!watch_groups || ctx->ir.slots[slot] != value) {
         ctx->ir.slots[slot] = value;
-        if (watch_groups) ctx->group_dirty |= ctx->group_watch[slot];
+        invalidate_watch(ctx, slot, watch_groups);
     }
 }
 
@@ -170,7 +190,7 @@ static inline void propagate(scalar_context *ctx, int32_t start, int32_t count, 
             if (incoming != ir->slots[target]) {
                 ir->slots[target] = incoming;
                 mark_target(ctx, target);
-                if (watch_groups) ctx->group_dirty |= ctx->group_watch[target];
+                invalidate_watch(ctx, target, watch_groups);
             }
             continue;
         }
@@ -194,7 +214,7 @@ static inline void propagate(scalar_context *ctx, int32_t start, int32_t count, 
         if (incoming != previous) {
             ir->slots[target] = incoming;
             mark_target(ctx, target);
-            if (watch_groups) ctx->group_dirty |= ctx->group_watch[target];
+            invalidate_watch(ctx, target, watch_groups);
         }
         if (track_ready) {
             const scalar_pin *pin = &ctx->pins[target];
@@ -421,6 +441,7 @@ static void materialize_pending_arrivals(scalar_context *ctx)
 }
 
 static inline int replay_frame(scalar_context *ctx, int lazy_ready, int watch_groups);
+static int replay_sparse_frame(scalar_context *ctx);
 
 EXPORT int32_t dls_scalar_reorder(scalar_context *ctx)
 {
@@ -431,6 +452,11 @@ EXPORT int32_t dls_scalar_reorder(scalar_context *ctx)
     if (!ctx->reorder_all && ctx->ready_plan == READY_FIXED_ORDER && ctx->ready_current) {
         ir->pcg_state = ctx->frame_seeds[0];
         ir->simulation_frame++;
+        if (ctx->watch_offsets) {
+            int complete = replay_sparse_frame(ctx);
+            ir->real_steps = ir->steps_done = complete;
+            return complete ? 1 : -1;
+        }
         int watch_groups = ctx->group_count != 0 && ctx->group_sample_frames >= 0;
         for (int32_t input = 0; input < ir->root_input_count; input++)
             emit_slot(ctx, ir->root_input_slots[input], ir->root_input_shadow[input], watch_groups);
@@ -453,7 +479,9 @@ EXPORT int32_t dls_scalar_reorder(scalar_context *ctx)
         ctx->schedule_count = 0;
         append_schedule(ctx, 0, &ctx->schedule_count);
         ctx->ready_plan = READY_UNPLANNED;
+        ctx->sparse_state = 0;
     }
+    if (ctx->sparse_state) ctx->sparse_state = 1;
     ctx->ready_current = complete;
     ctx->group_dirty = UINT64_MAX;
     ctx->group_sample_frames = ctx->group_sample_elided = 0;
@@ -670,7 +698,7 @@ static inline void replay_fused_nand(scalar_context *ctx, scalar_operation op, i
         if (value != slots[target]) {
             slots[target] = value;
             mark_target(ctx, target);
-            if (watch_groups) ctx->group_dirty |= ctx->group_watch[target];
+            invalidate_watch(ctx, target, watch_groups);
         }
     }
     /* Only an executed delivery can establish equality after compilation. */
@@ -746,6 +774,102 @@ fault:
     return 0;
 }
 
+static void record_sparse_watch(scalar_context *ctx, int32_t slot, int32_t operation, int fill)
+{
+    int32_t *offset = &ctx->watch_offsets[slot + 1];
+    if (fill) ctx->watch_operations[--*offset] = operation;
+    else ++*offset;
+}
+
+static void record_operation_watches(scalar_context *ctx, int32_t index, int fill)
+{
+    scalar_operation op = ctx->schedule[index];
+    for (int32_t edge = op.start, end = op.start + op.count; edge < end; edge++) {
+        record_sparse_watch(ctx, ctx->route_sources[edge], index, fill);
+        record_sparse_watch(ctx, ctx->ir.aux_slots[edge], index, fill);
+    }
+    if (is_builtin(op.kind)) {
+        const scalar_chip *chip = &ctx->chips[op.chip];
+        for (int32_t i = chip->in_slot; i < chip->in_slot + chip->in_slots; i++)
+            record_sparse_watch(ctx, i, index, fill);
+        for (int32_t i = chip->out_slot; i < chip->out_slot + chip->out_slots; i++)
+            record_sparse_watch(ctx, i, index, fill);
+    }
+}
+
+static void plan_sparse(scalar_context *ctx, size_t word_count)
+{
+    size_t slots = (size_t)ctx->ir.slot_count;
+    memset(ctx->watch_offsets, 0, (slots + 1) * sizeof(*ctx->watch_offsets));
+    memset(ctx->schedule_required, 0, word_count * sizeof(*ctx->schedule_required));
+    for (int32_t i = 0; i < ctx->schedule_count; i++) {
+        if (group_eligible(ctx, ctx->schedule[i])) record_operation_watches(ctx, i, 0);
+        else ctx->schedule_required[i >> 6] |= UINT64_C(1) << (i & 63);
+    }
+    for (size_t slot = 1; slot <= slots; slot++) ctx->watch_offsets[slot] += ctx->watch_offsets[slot - 1];
+    int32_t total = ctx->watch_offsets[slots];
+    for (int32_t i = ctx->schedule_count; i > 0; ) {
+        --i;
+        if (!(ctx->schedule_required[i >> 6] & (UINT64_C(1) << (i & 63)))) record_operation_watches(ctx, i, 1);
+    }
+    memmove(ctx->watch_offsets, ctx->watch_offsets + 1, slots * sizeof(*ctx->watch_offsets));
+    ctx->watch_offsets[slots] = total;
+}
+
+static int replay_sparse_frame(scalar_context *ctx)
+{
+    ir_context *ir = &ctx->ir;
+    size_t word_count = ((size_t)ctx->schedule_count + 63) / 64;
+    if (ctx->sparse_state == 0) plan_sparse(ctx, word_count);
+    if (ctx->sparse_state < 2 && word_count != 0) {
+        memset(ctx->schedule_dirty, 0xff, word_count * sizeof(*ctx->schedule_dirty));
+        unsigned tail = (unsigned)ctx->schedule_count & 63;
+        if (tail) ctx->schedule_dirty[word_count - 1] = (UINT64_C(1) << tail) - 1;
+        ctx->sparse_state = 2;
+    }
+    for (int32_t input = 0; input < ir->root_input_count; input++)
+        emit_slot(ctx, ir->root_input_slots[input], ir->root_input_shadow[input], WATCH_SPARSE);
+
+    int32_t visited = 0;
+    for (size_t word = 0; word < word_count; word++) {
+        uint64_t *dirty = &ctx->schedule_dirty[word];
+        uint64_t required = ctx->schedule_required[word];
+        uint64_t rest = UINT64_MAX;
+        uint64_t due;
+        while ((due = (*dirty | required) & rest) != 0) {
+            unsigned bit_index = (unsigned)__builtin_ctzll(due);
+            uint64_t bit = UINT64_C(1) << bit_index;
+            int32_t index = (int32_t)(word * 64 + bit_index);
+            /* Writes to operations at or before this index remain armed for
+             * next tick. Later writes are visible on the next selection. */
+            rest = ~(bit | (bit - 1));
+            *dirty &= ~bit;
+            scalar_operation op = ctx->schedule[index];
+            if (op.kind < 0) {
+                replay_fused_nand(ctx, op, &ctx->schedule[index].kind, WATCH_SPARSE);
+            } else {
+                if (op.kind == BUILTIN && take(ctx, op.chip) && !evaluate(ctx, op.chip, WATCH_SPARSE)) {
+                    ctx->grouped_operations_avoided += index - visited;
+                    restore_ready_prefix(ctx, index);
+                    ctx->sparse_state = 1;
+                    return 0;
+                }
+                propagate(ctx, op.start, op.count, 0, WATCH_SPARSE);
+            }
+            visited++;
+        }
+    }
+    ctx->grouped_operations_avoided += ctx->schedule_count - visited;
+    if (!ctx->ready_current) {
+        for (int32_t chip = 0; chip < ctx->chip_count; chip++)
+            if (ctx->ready_final[chip] >= 0) ctx->ready[chip] = ctx->ready_final[chip];
+        ctx->ready_current = 1;
+    }
+    ctx->pending_arrivals = 1;
+    ctx->pending_frame = ir->simulation_frame;
+    return 1;
+}
+
 /* Buffers and all indexes are owned and validated by the IR host. */
 EXPORT int32_t dls_scalar_step(scalar_context *ctx)
 {
@@ -762,6 +886,13 @@ EXPORT int32_t dls_scalar_step(scalar_context *ctx)
         ir->pcg_state = ctx->frame_seeds[step];
         ir->simulation_frame++;
         int lazy_ready = ctx->ready_plan >= READY_REPLAY;
+        if (lazy_ready && ctx->watch_offsets) {
+            if (!replay_sparse_frame(ctx)) return -1;
+            ir->steps_done++;
+            ir->real_steps++;
+            continue;
+        }
+        if (!lazy_ready && ctx->sparse_state != 0) ctx->sparse_state = 1;
         int watch_groups = lazy_ready && ctx->group_count != 0 && ctx->group_sample_frames >= 0;
         int sampling = watch_groups && ctx->group_sample_frames < GROUP_SAMPLE_FRAMES;
         int64_t old_elided = ctx->grouped_operations_avoided;
