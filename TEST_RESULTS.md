@@ -981,3 +981,107 @@ Five additional interleaved pairs evaluated 4,194,304 interactive native ticks p
 | Compact ADD-OSC, longer runs | 851,467 to 915,399 | +10.73% | +8.86% | 698,500 to 765,750 | 585,850 to 707,000 | +9.06% | 2.03% to 4.84% |
 
 The longer Unity pairs confirm the short paired compact gain and show an improvement in both p05 and the absolute low. The original short-run candidate low of 633,670 TPS remains in the record. The split configuration qualifies with sustained compact and long-ring gains, the recovered PrimeSieve768 floor, exact stock semantics through mode transitions, and the verified Windows smoke. Individual troughs still vary by series, and some hardware-level causes remain unresolved. Raw intervals and output checks are in `work/feedback-split-unity-compact-long`. The campaign-wide gate results are in `work/feedback-ring-qualification-status.log`.
+
+# Native Replay Kernel Optimization test results
+
+The qualification control is the Feedback Ring Floor Stabilization release at `5b7d181b2a86513cf3628652447a964bef321972`. Tests run on the existing Ryzen 5 5600 Windows host. The CPU profile uses .NET standalone diagnostics. Actual Windows Unity results are recorded separately. The target of 200,000 TPS on active ZHT93 is a stretch goal.
+
+| Qualified DLL | SHA-256 |
+| --- | --- |
+| `dls_sim_native.dll` | `E1894CFEF4B24BB04B84A54450575F7EA3ADFE89B62B91DFA430F0EBA32779DC` |
+| `dls_sim_dense.dll` | `9D0879E2169463C7217D666400752729ABB3FDAF334AE8472502FB36FA33B192` |
+| `dls_sim_prior.dll` | `38C34FD59AE9809E10F4283E7F2B69AE8DF4269B0CAEFC526390810F40EEB921` |
+
+## Warmed selection screen
+
+Three interleaved standalone pairs per arm used the qualified compact and fallback DLLs. These results are from .NET with tiering disabled. The paired floor is the median of each pair's relative change in its lowest complete 100 ms interval. Absolute lows retain every trial. Full logs are in `work/native-replay-aa`, `work/native-replay-screen-arrival`, and `work/native-replay-screen-rom`.
+
+| Workload | Byte-identical paired floor | Ordered-arrival paired TPS | Ordered-arrival paired floor | ROM paired floor |
+| --- | ---: | ---: | ---: | ---: |
+| ZHT93 active | −2.33% | +6.66% | +6.46% | +1.23% |
+| ZHT93 stopped | −3.50% | +18.91% | +19.15% | −2.43% |
+| PrimeSieve768 | −0.29% | +3.85% | +3.51% | +0.63% |
+| Factorial69 |  | +1.98% | −0.94% | +0.25% |
+| MEM-256 | +2.06% | +38.57% | +36.49% | +9.07% |
+| TTA32-DC | +8.84% | −0.04% | −0.43% | +0.43% |
+| Dense ALU | +5.73% | −1.98% | +0.00% | +1.12% |
+
+The ordered-arrival screen's MEM-256 median rose from 277,244 to 384,216 TPS. Its worst interval moved from 226,560 to 136,960 TPS. Final qualification includes fresh trials with all complete windows and a matched thread-cycle comparison.
+
+## Stock parity and ordinary player
+
+The exact three-DLL candidate passed the full stock suite. Each backend matched 14,008 synthetic and 650 MainTest full snapshots. The remaining checks included 470 directed dirty and fault snapshots, three active ZHT93 seeds and stopped-clock ZHT93, six programmed checkpoints per image, MEM-256, RAM-sync, TTA32-DC and TTA32-SC, and 4,274 mode-transition comparisons. The suite included live editing, pending arrivals, PRNG and keyboard state, startup and periodic reorder faults, and recovery. The native readiness proof also passed. Logs are in `work/native-replay-final-stock`.
+
+The ordinary Windows 6000.0.46f1 player used the exact candidate primary DLL and both verified peers. It rendered the copied ZHT93 project, paused at zero, advanced to one with Space, resumed, accepted the circuit's clock input, and rendered Pong. Alt+F4 exited with code 0. DirectIR reported 49 bound chips. See `work/native-replay-ordinary-smoke.log` and `work/native-replay-ordinary-exit.txt`.
+
+Separate automatic, disabled, and forced policy runs passed 11,610 full snapshots across 54 feedback and mixed-activity cases and 315 directed snapshots. See `work/native-replay-final-policy-run.log`.
+
+## Actual Windows Unity
+
+The candidate and qualified control used the same Unity executable and managed assemblies with matching dense DLLs. The candidate primary is `210FC4B4F7EBA61094CF7C2E0AEE68A1C58284F6418D0B112CFE6DA6F52CE13C`. Percentile and floor rates use complete 100 ms windows. CV is the coefficient of variation of trial-average throughput.
+
+| Workload | Pairs | Median TPS | Paired TPS | Paired p05 | Median 100 ms floor | Absolute lowest intervals | Paired floor | TPS CV |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| ZHT93 active | 5 | 181,652 to 192,292 | +3.94% | +1.98% | 161,540 to 179,440 | 128,310 to 154,660 | +1.98% | 3.18% to 3.71% |
+| ZHT93 stopped | 5 | 679,261 to 757,801 | +12.44% | +11.92% | 628,260 to 697,900 | 562,040 to 688,940 | +11.92% | 2.26% to 0.90% |
+| ZHT93 active, cap 10,000 TPS | 2 | 10,000 to 10,000 | Flat | Flat | 10,000 to 10,000 | 10,000 to 10,000 | Flat | 0.00% to 0.00% |
+| PrimeSieve768 | 3 | 164,298 to 171,228 | +4.22% | +5.24% | 146,560 to 145,920 | 144,000 to 144,640 | −1.31% | 2.18% to 1.02% |
+| Factorial69 | 3 | 162,072 to 165,685 | +2.87% | +4.39% | 136,320 to 146,560 | 136,320 to 145,280 | +6.57% | 2.78% to 2.52% |
+
+Each active, stopped, and capped ZHT93 pair matched 197, 978, and 99 complete RGB buffers, respectively. The paired active 250 ms floor improved 4.12%. The fastest active candidate run was 197,572 TPS. The 200,000 TPS stretch goal was not reached. Raw results are in `work/native-replay-final-unity-active`, `work/native-replay-final-unity-idle`, and `work/native-replay-final-unity-cap`.
+
+PrimeSieve768 and Factorial69 matched full final states, including 2,276 retired instructions over 819,200 native ticks in each arm. PrimeSieve768's paired 100 ms minimum moved −1.31%, and its fifth percentile, absolute minimum, and throughput improved. The raw programmed checks are in `work/native-replay-final-unity-loaded`.
+
+### Windows Unity feedback and mixed activity
+
+All 18 paired traces matched complete oscillating outputs and physical work counts. Each topology used three interleaved pairs. The dense DLLs were byte-identical between releases. Raw intervals and output checks are in `work/native-replay-final-unity-rings`.
+
+| Workload | Median TPS | Paired TPS | Paired p05 | Median 100 ms floor | Absolute lowest intervals | Paired floor | TPS CV |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Compact ADD-OSC | 869,662 to 911,249 | +3.72% | +2.99% | 794,060 to 797,150 | 703,250 to 768,940 | −1.03% | 3.64% to 1.85% |
+| Single short ring | 1,429,406 to 1,426,081 | −0.23% | +3.81% | 1,221,040 to 1,245,600 | 1,216,430 to 1,186,160 | +1.22% | 1.55% to 1.32% |
+| Long rings | 536,502 to 544,272 | +5.59% | +4.68% | 472,060 to 494,140 | 453,210 to 481,480 | +4.68% | 2.90% to 4.29% |
+| Large independent rings | 209,729 to 202,599 | −1.53% | +3.47% | 179,820 to 186,040 | 165,780 to 165,000 | −0.47% | 3.73% to 3.58% |
+| Linked feedback | 170,227 to 181,361 | +6.54% | +8.61% | 157,890 to 157,710 | 141,140 to 153,610 | +8.43% | 9.67% to 1.42% |
+| Mixed feedback and quiet logic | 566,797 to 567,790 | +0.25% | −1.71% | 508,990 to 500,290 | 507,560 to 487,700 | −1.71% | 0.59% to 0.69% |
+
+The candidate had a lower minimum in each of the first three mixed pairs. Two follow-up series ran 2,621,440 ticks per trial and compared 2,569 output snapshots per pair. All ten pairs matched the complete oscillating trace and work counts and shut down cleanly. The byte-identical series measured −1.48% paired TPS, −2.01% p05, and −1.51% paired floor. The candidate series measured 575,515 to 586,849 TPS median, +3.30% paired TPS, −1.35% p05, and +5.24% paired floor. Absolute lows rose from 444,720 to 460,970 TPS. Trial TPS CV was 1.67% to 1.96%. The short-series floor drop did not reproduce. The small p05 difference remains within the observed A/A difference. Logs are in `work/native-replay-final-unity-mixed-aa` and `work/native-replay-final-unity-mixed-long`.
+
+## Standalone .NET performance
+
+Five interleaved pairs ran with tiered compilation disabled. All logged work counts matched. CV describes the distribution of trial-average TPS. A dash indicates that the older standalone diagnostic did not save complete window samples for p05. See the preceding Unity table for ZHT93 and the programmed workloads, and the compact feedback follow-up below.
+
+| Workload | Median TPS | Paired TPS | Paired p05 | Absolute lowest 100 ms interval | Paired 100 ms floor | TPS CV |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| ZHT93 active | 269,521 to 280,308 | +4.17% | – | 260,220 to 267,440 | +4.35% | 0.42% to 0.88% |
+| ZHT93 stopped | 1,026,822 to 1,172,009 | +13.21% | – | 1,007,770 to 1,117,240 | +12.83% | 0.55% to 2.88% |
+| PrimeSieve768 | 212,381 to 221,043 | +4.08% | – | 156,600 to 170,400 | +3.07% | 0.59% to 1.96% |
+| Factorial69 | 208,695 to 215,923 | +3.47% | – | 201,700 to 194,000 | +3.80% | 0.46% to 1.13% |
+| MEM-256 | 284,670 to 396,431 | +39.14% | +39.18% | 277,120 to 364,800 | +39.18% | 0.24% to 1.85% |
+| RAM-sync | 28,676 to 34,865 | +21.40% | +22.73% | 26,880 to 31,360 | +22.73% | 0.70% to 1.36% |
+| TTA32-DC | 305,201 to 308,206 | +0.71% | +0.85% | 295,680 to 297,600 | +0.85% | 0.81% to 0.94% |
+| TTA32-SC | 409,049 to 406,989 | +0.53% | +0.16% | 373,760 to 393,600 | +0.16% | 3.68% to 0.82% |
+| ALU-8 dense | 239,316 to 240,583 | +0.76% | +0.83% | 226,560 to 225,280 | −0.82% | 0.77% to 1.08% |
+| ALU-8 steady | 13,847,260 to 15,145,347 | +9.84% | +9.30% | 13,591,680 to 14,822,400 | +9.30% | 0.62% to 1.20% |
+| ALU-8 switching | 5,090,427 to 5,375,921 | +4.82% | +6.17% | 4,989,440 to 5,300,480 | +6.17% | 0.98% to 1.18% |
+| ADDER-8 dense | 740,947 to 735,451 | −1.33% | −1.22% | 618,240 to 694,400 | −1.22% | 1.41% to 1.99% |
+| Compact ADD-OSC, original host paths | 2,917,297 to 2,217,061 | −24.23% | – | 2,542,080 to 2,120,320 | −23.27% | 1.13% to 0.50% |
+| BuzzTest | 1,895,921 to 1,894,030 | −0.02% | +0.14% | 1,688,960 to 1,638,400 | +0.14% | 3.12% to 2.99% |
+
+Dense-to-held recovery remained 3 ticks at median and P99 with identical work counts. Three extra interleaved thread-cycle comparisons, covering the diagnostics' initialization, warmup, and measured execution, showed −3.40% for active ZHT93, −3.06% for PrimeSieve768, and −23.71% for MEM-256. See `work/native-replay-thread-cost` and `work/native-replay-final-headless`.
+
+### Compact feedback attribution
+
+All original observations are preserved. Both sampled versions spent about 98% of sampled execution in the same SHA-verified compact evaluator. The original host pair repeated the gap with the qualified primary DLL on both sides. A separate one-directory crossover changed only the primary DLL and did not repeat the gap. The suite records both the A/A and A/B results, including the lowest individual intervals.
+
+Three paired trials per arrangement on the exact original paths established that the slow rate follows the host location. With the qualified primary installed in both paths, the original `fixed` path lost 24.31% TPS and 23.90% paired floor. With the primaries reversed, `fixed` still lost 24.69% TPS and 23.91% floor while running the qualified DLL. Module addresses and all trial timings are in `work/native-replay-add-osc-exact-paths`. After the crossover both original DLL hashes were restored. Five longer A/B pairs through the same host location measured +0.64% TPS and +0.32% paired floor. The lowest individual windows were 763,520 TPS for the control and 2,388,480 TPS for the candidate. An extra three-pair cycle comparison there measured +0.65% candidate thread cycles with the same tick and gate counts. The reproduction establishes a host-dependent effect. The exact driver of that effect remains unresolved.
+
+An independent warmed five-pair test using distinct copied host paths measured −1.36% TPS, −2.72% p05, and −10.97% paired floor. The lowest intervals were 2,597,760 and 2,254,720 TPS. The worst candidate interval showed 22.9% higher thread cycles per tick than its median. This run is in `work/native-replay-compact-warmed`.
+
+The subsequent warmed same-path test interleaved five A/A pairs and five A/B pairs after 131,072 warmup ticks. Each arm measured 12,582,912 ticks. With the scheduler free to move the worker, the identical A/A floor differed by +10.27%. The A/B candidate had +0.01% paired TPS, −3.38% p05, and −1.85% paired floor. The A/B absolute lows were 2,634,240 and 2,200,960 TPS. All trial and window logs are in `work/native-replay-compact-warmed-crossover`. A pinned-worker diagnostic checks the residual p05 and absolute minimum difference.
+
+The five-pair same-path repeat on logical CPU 6 measured +0.81% paired TPS, +2.40% p05, and +2.63% paired floor. The pinned A/A floor varied +0.87%. The lowest pinned windows in the A/B series were 765,440 and 780,160 TPS. Trial average TPS CV was 5.01% to 2.50%. Paired thread cycles per tick changed +0.03% unpinned and −0.54% pinned. The warmed p05 and absolute minimum drops did not reproduce under affinity control or in the Windows Unity compact test. Both releases still encountered isolated compact troughs. See `work/native-replay-compact-warmed-cpu6` for every window.
+
+## Release decision
+
+The branchless ordered-arrival change qualified on the full stock, standalone, and actual Windows player matrix. The compact and adaptive fallback DLLs remain byte-identical to Feedback Ring Floor Stabilization. The original standalone host-path effect and unpinned tail differences are retained in the results above. The experiment did not determine the low-level cause of every trough. The ROM variant remained experimental because its targeted workloads showed little floor benefit and lower median throughput. The selected implementation is `436799d24e2ba04fceb77b92ae1002cde035cdcc`, with the full release checkpoint at `campaign/native-replay-optimization`.
