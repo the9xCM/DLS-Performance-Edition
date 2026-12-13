@@ -7,6 +7,32 @@ namespace DLS.Core.Simulation.Backends
 {
 	internal sealed partial class CompactIrManagedInstance
 	{
+		const int FixedOrderReadyPlan = 3;
+		bool useSessionCommands;
+		[StructLayout(LayoutKind.Sequential)]
+		unsafe struct NativeCommand
+		{
+			internal int Steps, Frame, ClockPeriod, ForcedClock;
+			internal long PcgCalls;
+			internal int ReorderAll, Eager;
+			internal long* KeyboardMask;
+		}
+
+		[DllImport("dls_sim_native", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+		static extern uint dls_scalar_session_contract();
+
+		[DllImport("dls_sim_native", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+		static extern unsafe int dls_scalar_run_session(NativeBatch* batch, NativeCommand* command);
+
+		[DllImport("dls_sim_native", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+		static extern unsafe void dls_scalar_materialize_session(NativeBatch* batch);
+
+		static unsafe bool ProbeSessionCommands()
+		{
+			try { return sizeof(NativeCommand) == 40 && dls_scalar_session_contract() == (1u << 16 | 40u); }
+			catch (EntryPointNotFoundException) { return false; }
+		}
+
 		// The IR arrays are shared with the editor and renderer. Keep one copy
 		// of their data and bind their addresses for the lifetime of this layout.
 		sealed unsafe class NativeContextLease : SafeHandle
@@ -79,6 +105,7 @@ namespace DLS.Core.Simulation.Backends
 					SparsePolicy = nativeSparsePolicy, SparseLastGates = -1
 				};
 				nativeContext = lease;
+				useSessionCommands = supportsSessionCommands && Environment.GetEnvironmentVariable("DLS_DEV_NATIVE_SESSION") != "0";
 			}
 			catch
 			{
@@ -105,6 +132,40 @@ namespace DLS.Core.Simulation.Backends
 			if (audioFrame) Audio.InitFrame();
 			ref NativeBatch batch = ref lease.Batch->Dense;
 			for (int i = 0; i < steps; i++) batch.FrameSeeds[i] = (uint)State.Rng.Next();
+			int result;
+			fixed (long* keyboardMask = &Keyboard.NativeMask)
+			{
+				NativeBatch* pointer = &lease.Batch->Dense;
+				if (useSessionCommands)
+				{
+					var command = new NativeCommand
+					{
+						Steps = steps, Frame = State.SimulationFrame, ClockPeriod = State.StepsPerClockTransition,
+						ForcedClock = State.ForcedClockState, PcgCalls = State.Pcg.RandomBoolCalls,
+						ReorderAll = State.NeedsOrderPass ? 1 : 0, Eager = State.TotalSteps != State.SimulationFrame ? 1 : 0,
+						KeyboardMask = keyboardMask
+					};
+					result = dls_scalar_run_session(pointer, &command);
+				}
+				else result = RunBoundLegacy(pointer, keyboardMask, steps, reorder);
+			}
+			PublishNativeResult(ref batch, batch.BuzzerNotes, result, steps, audioFrame, reorder);
+			GC.KeepAlive(lease);
+		}
+
+		unsafe bool CanBatchAcrossReorder(int frame)
+		{
+			if (!useSessionCommands || nativeContext == null || State.NeedsOrderPass || State.TotalSteps != frame) return false;
+			var lease = nativeContext;
+			ref NativeBatch bound = ref lease.Batch->Dense;
+			bool fixedOrder = bound.ReadyPlan == FixedOrderReadyPlan && bound.ReadyCurrent != 0;
+			GC.KeepAlive(lease);
+			return fixedOrder;
+		}
+
+		unsafe int RunBoundLegacy(NativeBatch* pointer, long* keyboardMask, int steps, bool reorder)
+		{
+			ref NativeBatch batch = ref *pointer;
 			batch.Ir.SimulationFrame = State.SimulationFrame;
 			batch.Ir.StepsPerClockTransition = State.StepsPerClockTransition;
 			batch.Ir.ForcedClockState = State.ForcedClockState;
@@ -115,16 +176,10 @@ namespace DLS.Core.Simulation.Backends
 			batch.BuzzerNoteCount = 0;
 			batch.ReorderAll = State.NeedsOrderPass ? 1 : 0;
 			if (State.TotalSteps != State.SimulationFrame) batch.ReadyPlan = EagerReadyPlan;
-			int result;
-			fixed (long* keyboardMask = &Keyboard.NativeMask)
-			{
-				batch.KeyboardMask = keyboardMask;
-				NativeBatch* pointer = &lease.Batch->Dense;
-				result = reorder ? dls_scalar_reorder(pointer) : dls_scalar_step(pointer);
-				batch.KeyboardMask = null;
-			}
-			PublishNativeResult(ref batch, batch.BuzzerNotes, result, steps, audioFrame, reorder);
-			GC.KeepAlive(lease);
+			batch.KeyboardMask = keyboardMask;
+			int result = reorder ? dls_scalar_reorder(pointer) : dls_scalar_step(pointer);
+			batch.KeyboardMask = null;
+			return result;
 		}
 	}
 }

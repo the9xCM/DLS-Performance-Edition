@@ -896,3 +896,66 @@ EXPORT int32_t dls_scalar_step(scalar_context *ctx)
     }
     return ir->steps_done;
 }
+
+typedef struct {
+    int32_t steps, frame, clock_period, forced_clock;
+    int64_t pcg_calls;
+    int32_t reorder_all, eager;
+    const int64_t *keyboard_mask;
+} scalar_command;
+
+SIZE(scalar_command, 40);
+OFFSET(scalar_command, keyboard_mask, 32);
+
+EXPORT uint32_t dls_scalar_session_contract(void)
+{
+    return (1u << 16) | (uint32_t)sizeof(scalar_command);
+}
+
+EXPORT void dls_scalar_materialize_session(scalar_context *ctx)
+{
+    materialize_pending_arrivals(ctx);
+}
+
+EXPORT int32_t dls_scalar_run_session(scalar_context *ctx, const scalar_command *command)
+{
+    int32_t requested = command->steps, frame = command->frame;
+    if (requested < 1 || requested > 99 || frame < 0 || frame > INT32_MAX - requested ||
+        (command->reorder_all && requested != 1)) return 0;
+    int32_t ordinary_limit = frame % 100 ? 100 - frame % 100 : 1;
+    if (requested > ordinary_limit && (command->reorder_all || command->eager || ctx->buzzer_notes ||
+                                      ctx->ready_plan != READY_FIXED_ORDER || !ctx->ready_current)) return 0;
+
+    ir_context *ir = &ctx->ir;
+    ir->simulation_frame = frame;
+    ir->steps_per_clock_transition = command->clock_period;
+    ir->forced_clock_state = command->forced_clock;
+    ir->pcg_bool_calls = command->pcg_calls;
+    ir->gate_evaluations = ctx->swaps = ctx->grouped_operations_avoided = 0;
+    ctx->buzzer_note_count = 0;
+    ctx->reorder_all = command->reorder_all;
+    ctx->keyboard_mask = command->keyboard_mask;
+    if (command->eager) ctx->ready_plan = READY_EAGER;
+
+    const uint32_t *seeds = ctx->frame_seeds;
+    int32_t completed = 0, real_steps = 0, result = 0;
+    while (completed < requested) {
+        int32_t phase = ir->simulation_frame % 100;
+        int reorder = ctx->reorder_all || phase == 0;
+        int32_t remaining = requested - completed;
+        int32_t limit = reorder ? 1 : 100 - phase;
+        ir->max_steps = remaining < limit ? remaining : limit;
+        ir->steps_done = ir->real_steps = 0;
+        ctx->frame_seeds = seeds + completed;
+        result = reorder ? dls_scalar_reorder(ctx) : dls_scalar_step(ctx);
+        completed += ir->steps_done;
+        real_steps += ir->real_steps;
+        if (result <= 0) break;
+    }
+    ctx->frame_seeds = seeds;
+    ctx->keyboard_mask = NULL;
+    ir->max_steps = requested;
+    ir->steps_done = completed;
+    ir->real_steps = real_steps;
+    return result <= 0 ? result : completed;
+}

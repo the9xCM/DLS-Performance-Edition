@@ -77,6 +77,7 @@ namespace DLS.Core.Simulation.Backends
 		internal static readonly Lazy<bool> NativeAvailable = new Lazy<bool>(ProbeNative);
 		static bool supportsOrderedWorklist;
 		static bool retainedEvaluatorAvailable;
+		static bool supportsSessionCommands;
 
 		long NativePayload => nativePins == null ? 0 :
 			(nativePins.LongLength + nativeSchedule.LongLength) * 16
@@ -236,6 +237,7 @@ namespace DLS.Core.Simulation.Backends
 				supportsOrderedWorklist = contract == (irRevision | ((uint)NativeScalarAbiRevision << 16) | 600u);
 				uint retainedContract = irRevision | (13u << 16) | 544u;
 				if (supportsOrderedWorklist) retainedEvaluatorAvailable = ProbeRetainedEvaluator(retainedContract);
+				if (supportsOrderedWorklist) supportsSessionCommands = ProbeSessionCommands();
 				return supportsOrderedWorklist || contract == retainedContract;
 			}
 			catch (DllNotFoundException) { return false; }
@@ -426,7 +428,11 @@ namespace DLS.Core.Simulation.Backends
 			{
 				var lease = nativeContext;
 				ref NativeBatch bound = ref lease.Batch->Dense;
-				MaterializeNativeArrivals(ref bound.PendingArrivals, bound.PendingFrame);
+				if (useSessionCommands)
+				{
+					if (bound.PendingArrivals != 0) dls_scalar_materialize_session(&lease.Batch->Dense);
+				}
+				else MaterializeNativeArrivals(ref bound.PendingArrivals, bound.PendingFrame);
 				GC.KeepAlive(lease);
 			}
 		}
@@ -490,6 +496,13 @@ namespace DLS.Core.Simulation.Backends
 					continue;
 				}
 				bool audioFrame = hasBuzzer || Audio.HasInput || Audio.IsSmoothing;
+				if (count > 1 && !audioFrame && !hasAddressedMemory && CanBatchAcrossReorder(frame))
+				{
+					int span = Math.Min(count, Math.Min(NativeBatchLimit, int.MaxValue - frame));
+					RunNative(span, false, reorder: frame % 100 == 0);
+					count -= span;
+					continue;
+				}
 				if (State.NeedsOrderPass || frame % 100 == 0)
 				{
 					RunNative(1, audioFrame, reorder: true);
@@ -583,7 +596,7 @@ namespace DLS.Core.Simulation.Backends
 				throw new InvalidOperationException("Native scalar batch rejected its frame bounds.");
 
 			nativeGroupedOperationsAvoided += batch.GroupedOperationsAvoided;
-			State.CanDynamicReorderThisFrame = reorder && State.SimulationFrame % 100 == 0;
+			State.CanDynamicReorderThisFrame = (batch.Ir.SimulationFrame - 1) % 100 == 0;
 			State.TotalSteps += batch.Ir.SimulationFrame - State.SimulationFrame;
 			State.SimulationFrame = batch.Ir.SimulationFrame;
 			if (reorder)
