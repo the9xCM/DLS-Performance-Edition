@@ -1,13 +1,15 @@
 param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [Parameter(Mandatory)][string]$HeadlessDirectory,
-    [Parameter(Mandatory)][string]$Tta32DcCopy
+    [Parameter(Mandatory)][string]$Tta32DcCopy,
+    [string]$RetainedDenseDll
 )
 
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $headless = (Resolve-Path -LiteralPath $HeadlessDirectory).Path
 $trainingProject = (Resolve-Path -LiteralPath $Tta32DcCopy).Path
+$dense = if ($RetainedDenseDll) { (Resolve-Path -LiteralPath $RetainedDenseDll).Path }
 $output = [IO.Path]::GetFullPath($OutputDirectory)
 if (!(Test-Path -LiteralPath (Join-Path $headless 'Dls.Headless.dll') -PathType Leaf)) {
     throw 'HeadlessDirectory must contain a standalone Release build.'
@@ -19,6 +21,10 @@ if (Test-Path -LiteralPath $output) {
 New-Item -ItemType Directory -Path $output | Out-Null
 Copy-Item -LiteralPath (Join-Path $repo 'native/dls_sim_native.c'),(Join-Path $repo 'native/dls_ir_abi.h'),(Join-Path $repo 'native/dls_scalar_effects.inc') -Destination $output
 Copy-Item -LiteralPath $headless -Destination (Join-Path $output 'Headless') -Recurse
+if ($dense) {
+    Copy-Item -LiteralPath $dense -Destination (Join-Path $output 'dls_sim_dense.dll')
+    Copy-Item -LiteralPath $dense -Destination (Join-Path $output 'Headless/dls_sim_dense.dll')
+}
 
 $mainTest = Join-Path $repo 'TestData/Projects/MainTest'
 $training = @(
