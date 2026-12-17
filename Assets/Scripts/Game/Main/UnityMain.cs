@@ -59,6 +59,8 @@ namespace DLS.Game
 		// References
 		public static UnityMain instance;
 		AudioUnity audioUnity;
+		bool logAudioDiagnostics;
+		float nextAudioLogTime;
 
 		void Awake()
 		{
@@ -68,6 +70,7 @@ namespace DLS.Game
 
 			AudioState audioState = new();
 			audioUnity.audioState = audioState;
+			logAudioDiagnostics = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-dlsAudioDiagnostics") >= 0;
 
 			Main.Init(audioState);
 
@@ -85,6 +88,11 @@ namespace DLS.Game
 
 			if (songTestMode) SongTest();
 			else Main.Update();
+			if (logAudioDiagnostics && Time.realtimeSinceStartup >= nextAudioLogTime)
+			{
+				nextAudioLogTime = Time.realtimeSinceStartup + 1f;
+				Debug.Log(System.FormattableString.Invariant($"[DEV DIAGNOSTIC] Audio output peak={audioUnity.maxProcessedSampleLastBatch:F6}, frame={Simulator.simulationFrame}"));
+			}
 		}
 
 		void SongTest()

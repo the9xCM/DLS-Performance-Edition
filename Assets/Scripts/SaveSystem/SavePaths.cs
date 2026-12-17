@@ -8,7 +8,17 @@ namespace DLS.SaveSystem
 		const bool UseBuildPathInEditor = false;
 
 		public const string ProjectFileName = "ProjectDescription.json";
-		public static readonly string dataPath_Build = Application.persistentDataPath;
+		public static readonly string dataPath_Build = GetPlayerDataPath();
+
+		static string GetPlayerDataPath()
+		{
+			string[] args = System.Environment.GetCommandLineArgs();
+			int index = System.Array.IndexOf(args, "-dlsDataPath");
+			if (index < 0) return Application.persistentDataPath;
+			if (index + 1 >= args.Length || !Path.IsPathFullyQualified(args[index + 1]))
+				throw new System.ArgumentException("-dlsDataPath requires an absolute directory.");
+			return Path.GetFullPath(args[index + 1]);
+		}
 		static readonly string dataPath_Editor = Path.Combine(Directory.GetParent(Application.dataPath).FullName, "TestData");
 		public static readonly string AllData = Application.isEditor && !UseBuildPathInEditor ? dataPath_Editor : dataPath_Build;
 

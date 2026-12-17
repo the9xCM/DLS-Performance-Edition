@@ -17,6 +17,26 @@ namespace DLS.Core.Simulation.Backends
 			=> new CompactIrManagedInstance(rootChip, library, options);
 	}
 
+	// Read-only presentation binding. Call on the simulation owner thread, or under its lock.
+	public sealed class VisualChipReadback
+	{
+		internal CompactIrManagedInstance Owner;
+		internal CircuitIr Layout;
+		internal int[] PinSlots;
+		internal int MemoryStart;
+		public uint[] States { get; internal set; }
+		public int[] LatestSourceIds { get; internal set; }
+		public int[] LatestSourceOwnerIds { get; internal set; }
+		public uint[] Memory { get; internal set; }
+		public bool Refresh() => Owner.RefreshVisualReadback(this);
+		public static VisualChipReadback Bind(ISimulationInstance instance, int[] path, int[] inputIds, int[] outputIds, int memoryLength)
+		{
+			if (!(instance is CompactIrManagedInstance compact))
+				throw new NotSupportedException("Visual readback requires a compact IR instance.");
+			return compact.BindVisualReadback(path, inputIds, outputIds, memoryLength);
+		}
+	}
+
 	internal sealed partial class CompactIrManagedInstance : ISimulationInstance
 	{
 		// Reuses stock graph construction, edit operations and snapshot formatting.
@@ -405,6 +425,71 @@ namespace DLS.Core.Simulation.Backends
 			if (index < 0) return PinState.AllDisconnectedState;
 			IrChip chip = ir.Chips[index];
 			return (uint)outputIndex < (uint)chip.OutputCount ? slots[chip.OutputStart + outputIndex] : PinState.AllDisconnectedState;
+		}
+
+		internal VisualChipReadback BindVisualReadback(int[] path, int[] inputIds, int[] outputIds, int memoryLength)
+		{
+			EnsureLayout();
+			int index = 0;
+			foreach (int id in path)
+			{
+				IrChip parent = ir.Chips[index];
+				int found = -1;
+				for (int i = 0; i < parent.ChildCount; i++)
+				{
+					int child = children[parent.ChildStart + i];
+					if (ir.Chips[child].Id == id) { found = child; break; }
+				}
+				if (found < 0) throw new InvalidOperationException("Visual chip path not found: " + string.Join("/", path));
+				index = found;
+			}
+			IrChip chip = ir.Chips[index];
+			if (inputIds.Length != chip.InputCount || outputIds.Length != chip.OutputCount || memoryLength != chip.MemoryLength)
+				throw new InvalidOperationException("Visual chip shape differs from IR: " + string.Join("/", path));
+			int count = inputIds.Length + outputIds.Length;
+			var binding = new VisualChipReadback
+			{
+				Owner = this, Layout = ir, PinSlots = new int[count], MemoryStart = chip.MemoryStart,
+				States = new uint[count], LatestSourceIds = new int[count], LatestSourceOwnerIds = new int[count], Memory = new uint[memoryLength]
+			};
+			void BindPins(int[] ids, int start, int dest)
+			{
+				for (int i = 0; i < ids.Length; i++)
+				{
+					int found = -1;
+					for (int j = 0; j < ids.Length; j++)
+						if (ir.Pins[start + j].Id == ids[i]) { found = start + j; break; }
+					if (found < 0) throw new InvalidOperationException("Visual pin ID not found: " + ids[i]);
+					binding.PinSlots[dest + i] = found;
+				}
+			}
+			BindPins(inputIds, chip.InputStart, 0);
+			BindPins(outputIds, chip.OutputStart, inputIds.Length);
+			return binding;
+		}
+
+		internal bool RefreshVisualReadback(VisualChipReadback binding)
+		{
+			if (disposed || !layoutValid || !ReferenceEquals(binding.Layout, ir)) return false;
+			for (int i = 0; i < binding.PinSlots.Length; i++)
+			{
+				int slot = binding.PinSlots[i];
+				binding.States[i] = slots[slot];
+				int encodedSource = nativePendingArrivals != 0 ? nativeReadyCounts[slot] : 0;
+				if (encodedSource < 0)
+				{
+					NativePin source = nativePins[~encodedSource];
+					binding.LatestSourceIds[i] = source.Id;
+					binding.LatestSourceOwnerIds[i] = source.ParentId;
+				}
+				else
+				{
+					binding.LatestSourceIds[i] = arrivals[slot].LatestSource;
+					binding.LatestSourceOwnerIds[i] = arrivals[slot].LatestOwner;
+				}
+			}
+			Array.Copy(memory, binding.MemoryStart, binding.Memory, 0, binding.Memory.Length);
+			return true;
 		}
 
 		public SimulationSnapshot CaptureSnapshot(bool includeFullPinTree = true, bool includeMemories = true, bool includeScheduleOrder = true)

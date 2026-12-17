@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using DLS.Description;
@@ -642,26 +642,44 @@ namespace DLS.Simulation
 					{
 						SimChip newSubChip = BuildSimChip(cmd.chipDesc, cmd.lib, cmd.subChipID, cmd.subChipInternalData);
 						cmd.modifyTarget.AddSubChip(newSubChip);
+#if UNITY_5_3_OR_NEWER
+						UnityNativeSimBridge.ForwardModification(cmd.modifyTarget, DLS.Core.Simulation.SimModificationKind.AddSubChip, subChipDesc: cmd.chipDesc, subChipId: cmd.subChipID, subChipInternalData: cmd.subChipInternalData);
+#endif
 					}
 					else if (cmd.type == SimModifyCommand.ModificationType.RemoveSubChip)
 					{
 						cmd.modifyTarget.RemoveSubChip(cmd.removeSubChipID);
+#if UNITY_5_3_OR_NEWER
+						UnityNativeSimBridge.ForwardModification(cmd.modifyTarget, DLS.Core.Simulation.SimModificationKind.RemoveSubChip, subChipId: cmd.removeSubChipID);
+#endif
 					}
 					else if (cmd.type == SimModifyCommand.ModificationType.AddConnection)
 					{
 						cmd.modifyTarget.AddConnection(cmd.sourcePinAddress, cmd.targetPinAddress);
+#if UNITY_5_3_OR_NEWER
+						UnityNativeSimBridge.ForwardModification(cmd.modifyTarget, DLS.Core.Simulation.SimModificationKind.AddConnection, sourcePin: cmd.sourcePinAddress, targetPin: cmd.targetPinAddress);
+#endif
 					}
 					else if (cmd.type == SimModifyCommand.ModificationType.RemoveConnection)
 					{
-						cmd.modifyTarget.RemoveConnection(cmd.sourcePinAddress, cmd.targetPinAddress); //
+						cmd.modifyTarget.RemoveConnection(cmd.sourcePinAddress, cmd.targetPinAddress);
+#if UNITY_5_3_OR_NEWER
+						UnityNativeSimBridge.ForwardModification(cmd.modifyTarget, DLS.Core.Simulation.SimModificationKind.RemoveConnection, sourcePin: cmd.sourcePinAddress, targetPin: cmd.targetPinAddress);
+#endif
 					}
 					else if (cmd.type == SimModifyCommand.ModificationType.AddPin)
 					{
 						cmd.modifyTarget.AddPin(cmd.simPinToAdd, cmd.pinIsInputPin);
+#if UNITY_5_3_OR_NEWER
+						UnityNativeSimBridge.ForwardModification(cmd.modifyTarget, DLS.Core.Simulation.SimModificationKind.AddPin, pinId: cmd.simPinToAdd.ID, isInputPin: cmd.pinIsInputPin);
+#endif
 					}
 					else if (cmd.type == SimModifyCommand.ModificationType.RemovePin)
 					{
 						cmd.modifyTarget.RemovePin(cmd.removePinID);
+#if UNITY_5_3_OR_NEWER
+						UnityNativeSimBridge.ForwardModification(cmd.modifyTarget, DLS.Core.Simulation.SimModificationKind.RemovePin, pinId: cmd.removePinID);
+#endif
 					}
 				}
 			}

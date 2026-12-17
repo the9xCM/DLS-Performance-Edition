@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -58,7 +58,8 @@ namespace DLS.Game
 		static readonly bool debug_runSimMainThread = false;
 		public const float SimulationPerformanceTimeWindowSec = 1.5f;
 
-		bool simThreadActive;
+		volatile bool simThreadActive;
+		Thread simThread;
 		public bool advanceSingleSimStep;
 		public int simPausedSingleStepCounter;
 		int mainThreadFrameCount;
@@ -89,6 +90,7 @@ namespace DLS.Game
 			if (UIDrawer.ActiveMenu == UIDrawer.MenuType.None)
 			{
 				Simulator.UpdateKeyboardInputFromMainThread();
+				UnityNativeSimBridge.SyncKeyboardFromMainThread();
 			}
 
 			inputPins = editModeChip.GetInputPins();
@@ -109,7 +111,7 @@ namespace DLS.Game
 			}
 
 			simThreadActive = true;
-			Thread simThread = new(SimThread)
+			simThread = new(SimThread)
 			{
 				Priority = System.Threading.ThreadPriority.Highest,
 				Name = "DLS_SimThread",
@@ -232,6 +234,7 @@ namespace DLS.Game
 			DevChipInstance devChip = new();
 			devChip.SetSimChip(new SimChip());
 			SetNewActiveDevChip(devChip);
+			UnityNativeSimBridge.InitializeFromLiveDevChip(devChip, chipLibrary, devChip.SimChip, stepsPerClockTransition);
 		}
 
 		public void LoadDevChipOrCreateNewIfDoesntExist(string chipName)
@@ -253,6 +256,7 @@ namespace DLS.Game
 				SimChip simChip = Simulator.BuildSimChip(devChip.LastSavedDescription, chipLibrary);
 				devChip.SetSimChip(simChip);
 				SetNewActiveDevChip(devChip);
+				UnityNativeSimBridge.InitializeFromLiveDevChip(devChip, chipLibrary, simChip, stepsPerClockTransition);
 			}
 			else
 			{
@@ -279,6 +283,7 @@ namespace DLS.Game
 			SimChip simChip = rootSimChip.GetSubChipFromID(keyChip.ID);
 			simChip.InternalState[0] = newKey;
 			keyChip.SetKeyChipActivationChar(newKey);
+			UnityNativeSimBridge.EnqueueSubChipInternalStateUpdate(keyChip.ID, simChip.InternalState);
 		}
 
 		// Chip's pulse width has been changed, so simulation must be updated
@@ -287,6 +292,7 @@ namespace DLS.Game
 			SimChip simChip = rootSimChip.GetSubChipFromID(chip.ID);
 			simChip.InternalState[0] = widthNew;
 			chip.InternalData[0] = widthNew;
+			UnityNativeSimBridge.EnqueueSubChipInternalStateUpdate(chip.ID, simChip.InternalState);
 		}
 
 		// Rom has been edited, so simulation must be updated
@@ -294,6 +300,7 @@ namespace DLS.Game
 		{
 			SimChip simChip = rootSimChip.GetSubChipFromID(romChip.ID);
 			simChip.UpdateInternalState(romChip.InternalData);
+			UnityNativeSimBridge.EnqueueSubChipInternalStateUpdate(romChip.ID, simChip.InternalState);
 		}
 
 		public void NotifyLEDColourChanged(SubChipInstance ledChip, uint colIndex)
@@ -301,6 +308,7 @@ namespace DLS.Game
 			SimChip simChip = rootSimChip.GetSubChipFromID(ledChip.ID);
 			simChip.InternalState[0] = colIndex;
 			ledChip.InternalData[0] = colIndex;
+			UnityNativeSimBridge.EnqueueSubChipInternalStateUpdate(ledChip.ID, simChip.InternalState);
 		}
 
 		public void DeleteChip(string chipToDeleteName)
@@ -341,6 +349,7 @@ namespace DLS.Game
 				if (simReloadRequired)
 				{
 					ViewedChip.RebuildSimulation();
+					UnityNativeSimBridge.InitializeFromLiveDevChip(ViewedChip, chipLibrary, ViewedChip.SimChip, stepsPerClockTransition);
 				}
 			}
 		}
@@ -484,6 +493,9 @@ namespace DLS.Game
 		public void NotifyExit()
 		{
 			simThreadActive = false;
+			simThread?.Join();
+			simThread = null;
+			UnityNativeSimBridge.DisposeInstance();
 		}
 
 		void SimThread()
@@ -492,8 +504,11 @@ namespace DLS.Game
 			Queue<long> tickCounterOverTimeWindow = new();
 			int simLastMainThreadSyncFrame = -1;
 
-			Stopwatch stopwatch = new();
 			Stopwatch stopwatchTotal = Stopwatch.StartNew();
+			double catchUpLimit = Stopwatch.Frequency / 1000.0;
+			double tickPeriod = 0;
+			double deadline = 0;
+			int pacingRate = 0;
 
 			while (simThreadActive)
 			{
@@ -504,6 +519,7 @@ namespace DLS.Game
 					simLastMainThreadSyncFrame = mainThreadFrameCount;
 					// Update graphical state from sim
 					// Note: update graphical state even when paused so that subchips are automatically if viewed
+					UnityNativeSimBridge.SyncVisualStateToSimChip(ViewedSimChip);
 					ViewedChip.UpdateStateFromSim(ViewedSimChip, !CanEditViewedChip);
 
 					// Log sim time
@@ -519,44 +535,45 @@ namespace DLS.Game
 				// Also handle advancing a single step
 				if (simPaused && !advanceSingleSimStep)
 				{
-					Simulator.UpdateInPausedState();
+					UnityNativeSimBridge.UpdateAudioWhilePaused(audioState.simAudio);
 					stopwatchTotal.Stop();
+					pacingRate = 0;
 					Thread.Sleep(10);
 					continue;
 				}
 
-				if (advanceSingleSimStep)
+				bool singleStep = advanceSingleSimStep;
+				if (singleStep)
 				{
-					simPausedSingleStepCounter++;
 					advanceSingleSimStep = false;
 				}
 				else simPausedSingleStepCounter = 0;
 
-				double targetTickDurationMs = 1000.0 / targetTicksPerSecond;
-				stopwatch.Restart();
+				long now = Stopwatch.GetTimestamp();
+				int target = targetTicksPerSecond;
+				if (pacingRate != target || singleStep)
+				{
+					pacingRate = target;
+					tickPeriod = (double)Stopwatch.Frequency / target;
+					deadline = now;
+				}
+				// Carry forward pacing progress, with at most one millisecond of catch-up after a stall.
+				deadline = Math.Max(deadline, now - catchUpLimit) + tickPeriod;
 				if (!stopwatchTotal.IsRunning) stopwatchTotal.Start();
 
 				// ---- Run sim ----
 				Simulator.stepsPerClockTransition = stepsPerClockTransition;
 				SimChip simChip = rootSimChip;
 				if (simChip == null) continue; // Could potentially be null for a frame when switching between chips
-				Simulator.RunSimulationStep(simChip, inputPins, audioState.simAudio);
+				int completedSteps = UnityNativeSimBridge.StepSimulation(simChip, inputPins, audioState.simAudio);
+				if (singleStep) simPausedSingleStepCounter += completedSteps;
 
 				// ---- Wait some amount of time (if needed) to try to hit the target ticks per second ----
-				while (true)
-				{
-					double elapsedMs = stopwatch.ElapsedTicks * (1000.0 / Stopwatch.Frequency);
-					double waitMs = targetTickDurationMs - elapsedMs;
-
-					if (waitMs <= 0) break;
-
-					// Wait some cycles before checking timer again (todo: better approach?)
-					Thread.SpinWait(10);
-				}
+				while (simThreadActive && Stopwatch.GetTimestamp() < deadline) Thread.SpinWait(10);
 
 				// ---- Update perf counter (measures average num ticks over last n seconds) ----
 				long elapsedMsTotal = stopwatchTotal.ElapsedMilliseconds;
-				tickCounterOverTimeWindow.Enqueue(elapsedMsTotal);
+				if (completedSteps != 0) tickCounterOverTimeWindow.Enqueue(elapsedMsTotal);
 				while (tickCounterOverTimeWindow.Count > 0)
 				{
 					if (elapsedMsTotal - tickCounterOverTimeWindow.Peek() > performanceTimeWindowMs)
@@ -574,6 +591,7 @@ namespace DLS.Game
 						simAvgTicksPerSec = tickCounterOverTimeWindow.Count / activeWindowMs * 1000;
 					}
 				}
+				else simAvgTicksPerSec = 0;
 			}
 		}
 
@@ -581,8 +599,9 @@ namespace DLS.Game
 		{
 			Simulator.stepsPerClockTransition = stepsPerClockTransition;
 			Simulator.ApplyModifications();
-			Simulator.RunSimulationStep(rootSimChip, inputPins, audioState.simAudio);
-			ViewedChip.UpdateStateFromSim(ViewedSimChip, !CanEditViewedChip);
+			UnityNativeSimBridge.StepSimulation(rootSimChip, inputPins, audioState.simAudio);
+			UnityNativeSimBridge.SyncVisualStateToSimChip(ViewedSimChip);
+					ViewedChip.UpdateStateFromSim(ViewedSimChip, !CanEditViewedChip);
 		}
 
 		public void UpdateAndSaveProjectDescription()

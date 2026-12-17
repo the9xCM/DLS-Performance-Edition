@@ -116,6 +116,20 @@ namespace Seb.Vis
 			Cleanup();
 		}
 
+		static void CleanupOnQuit()
+		{
+			Application.quitting -= CleanupOnQuit;
+			Camera.onPreRender -= OnPreRender;
+			if (cmd != null)
+			{
+				foreach (Camera camera in Camera.allCameras)
+					camera.RemoveCommandBuffer(drawCameraEvent, cmd);
+				cmd.Release();
+				cmd = null;
+			}
+			Cleanup();
+		}
+
 		static void Cleanup()
 		{
 			isInitSinceCleanup = false;
@@ -218,6 +232,8 @@ namespace Seb.Vis
 		{
 			Camera.onPreRender -= OnPreRender;
 			Camera.onPreRender += OnPreRender;
+			Application.quitting -= CleanupOnQuit;
+			Application.quitting += CleanupOnQuit;
 
 #if UNITY_EDITOR
 			UnityEditor.AssemblyReloadEvents.beforeAssemblyReload -= CleanupBeforeAssemblyReload;

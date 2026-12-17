@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 
 namespace DLS.Core.Simulation
 {
@@ -15,8 +15,8 @@ namespace DLS.Core.Simulation
 		bool isSmoothing;
 
 		internal double[] CopyRegisteredAmplitudes() => (double[])targetAmplitudesPerFreq_temp.Clone();
-		internal bool HasInput => hasInputSinceLastInit;
-		internal bool IsSmoothing => isSmoothing;
+		public bool HasInput => hasInputSinceLastInit;
+		public bool IsSmoothing => isSmoothing;
 
 		public SimAudio()
 		{
@@ -94,3 +94,6 @@ namespace DLS.Core.Simulation
 		}
 	}
 }
+
+
+

@@ -1,16 +1,26 @@
-{
-  "name": "DLS.Core",
-  "rootNamespace": "DLS.Core",
-  "references": [
-    "GUID:2b65bcfb6aad3f1459e94b356ff58293"
-  ],
-  "includePlatforms": [],
-  "excludePlatforms": [],
-  "allowUnsafeCode": true,
-  "overrideReferences": false,
-  "precompiledReferences": [],
-  "autoReferenced": true,
-  "defineConstraints": [],
-  "versionDefines": [],
-  "noEngineReferences": true
+﻿{
+    "name":  "DLS.Core",
+    "rootNamespace":  "DLS.Core",
+    "references":  [
+                       "GUID:2b65bcfb6aad3f1459e94b356ff58293"
+                   ],
+    "includePlatforms":  [
+
+                         ],
+    "excludePlatforms":  [
+
+                         ],
+    "overrideReferences":  false,
+    "precompiledReferences":  [
+
+                              ],
+    "autoReferenced":  true,
+    "defineConstraints":  [
+
+                          ],
+    "versionDefines":  [
+
+                       ],
+    "noEngineReferences":  true,
+    "allowUnsafeCode":  true
 }
