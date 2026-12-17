@@ -21,6 +21,10 @@ namespace Seb.Vis.Text.Rendering
 		readonly List<TextGroup> textGroups = new();
 
 		readonly TextRenderData textRenderData;
+		static readonly bool cacheFontBuffers = Environment.GetEnvironmentVariable("DLS_FRONTEND_FONT_UPLOADS") != "0";
+		public static long UploadedFontBytes { get; private set; }
+		int uploadedGlyphMetadataCount;
+		int uploadedBezierCount;
 
 		ComputeBuffer argsBuffer;
 		ComputeBuffer bezierBuffer;
@@ -75,8 +79,19 @@ namespace Seb.Vis.Text.Rendering
 			// Create buffers
 			ComputeHelper.CreateArgsBuffer(ref argsBuffer, quadMesh, perGlyphInstanceData.Count);
 			ComputeHelper.CreateStructuredBuffer_DontShrink(ref instanceDataBuffer, perGlyphInstanceData);
-			ComputeHelper.CreateStructuredBuffer_DontShrink(ref bezierBuffer, textRenderData.bezierPoints);
-			ComputeHelper.CreateStructuredBuffer_DontShrink(ref metadataBuffer, textRenderData.glyphMetadata);
+			// Contours and glyph metadata grow only when a new glyph is first encountered.
+			if (!cacheFontBuffers || RequiresUpload(bezierBuffer, uploadedBezierCount, textRenderData.bezierPoints.Count))
+			{
+				ComputeHelper.CreateStructuredBuffer_DontShrink(ref bezierBuffer, textRenderData.bezierPoints);
+				uploadedBezierCount = textRenderData.bezierPoints.Count;
+				UploadedFontBytes += uploadedBezierCount * 8L;
+			}
+			if (!cacheFontBuffers || RequiresUpload(metadataBuffer, uploadedGlyphMetadataCount, textRenderData.glyphMetadata.Count))
+			{
+				ComputeHelper.CreateStructuredBuffer_DontShrink(ref metadataBuffer, textRenderData.glyphMetadata);
+				uploadedGlyphMetadataCount = textRenderData.glyphMetadata.Count;
+				UploadedFontBytes += uploadedGlyphMetadataCount * 4L;
+			}
 			ComputeHelper.CreateStructuredBuffer_DontShrink(ref textGroupBuffer, textGroups);
 
 			// Assign buffers
@@ -208,6 +223,9 @@ namespace Seb.Vis.Text.Rendering
 			return new BoundingBox(new Vector2(boundsMinX, boundsMinY), new Vector2(boundsMaxX, boundsMaxY));
 		}
 
+
+		static bool RequiresUpload(ComputeBuffer buffer, int uploaded, int current)
+			=> uploaded != current || buffer == null || !buffer.IsValid();
 
 		public void Release()
 		{

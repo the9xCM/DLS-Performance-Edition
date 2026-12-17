@@ -31,18 +31,30 @@ namespace DLS.Game
 
 		public static void Update()
 		{
+			bool measure = FrontendBenchmark.Running;
+			long start = measure ? FrontendBenchmark.Stamp : 0;
+			long projectTicks = 0, worldTicks = 0;
 			if (UIDrawer.ActiveMenu != UIDrawer.MenuType.MainMenu)
 			{
 				CameraController.Update();
 				ActiveProject.Update();
 
 				InteractionState.ClearFrame();
-				WorldDrawer.DrawWorld(ActiveProject);
+				if (FrontendBenchmark.Mode is 6 or 7) CameraController.activeView.OrthoSize = 3;
+				if (FrontendBenchmark.Mode is 5 or 7)
+					CameraController.activeView.Pos = new Vector2(Mathf.Sin(Time.unscaledTime * 2) * 3, Mathf.Cos(Time.unscaledTime * 2) * 2);
+				long beforeWorld = measure ? FrontendBenchmark.Stamp : 0;
+				projectTicks = beforeWorld - start;
+				if (!measure || FrontendBenchmark.Mode >= 2)
+					WorldDrawer.DrawWorld(ActiveProject);
+				worldTicks = measure ? FrontendBenchmark.Stamp - beforeWorld : 0;
 			}
 
-			UIDrawer.Draw();
-
+			long uiStart = measure ? FrontendBenchmark.Stamp : 0;
+			if (!measure || FrontendBenchmark.Mode >= 4 || FrontendBenchmark.Mode == 2)
+				UIDrawer.Draw();
 			HandleGlobalInput();
+			if (measure) FrontendBenchmark.Sample(start, projectTicks, worldTicks, FrontendBenchmark.Stamp - uiStart);
 		}
 
 
@@ -70,6 +82,7 @@ namespace DLS.Game
 
 			ActiveProject.audioState = audioState;
 			ActiveProject.LoadDevChipOrCreateNewIfDoesntExist(startupChipName);
+			if (FrontendBenchmark.Running) FrontendBenchmark.ConfigureProject(ActiveProject);
 			ActiveProject.StartSimulation();
 			UIDrawer.SetActiveMenu(UIDrawer.MenuType.None);
 		}

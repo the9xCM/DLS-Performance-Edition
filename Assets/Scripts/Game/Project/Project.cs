@@ -501,8 +501,11 @@ namespace DLS.Game
 		void SimThread()
 		{
 			const int performanceTimeWindowMs = (int)(SimulationPerformanceTimeWindowSec * 1000);
-			Queue<long> tickCounterOverTimeWindow = new();
+			bool useBuckets = Environment.GetEnvironmentVariable("DLS_FRONTEND_RATE_BUCKETS") != "0";
+			var rateWindow = useBuckets ? new SimulationRateWindow(performanceTimeWindowMs) : null;
+			Queue<long> tickCounterOverTimeWindow = useBuckets ? null : new();
 			int simLastMainThreadSyncFrame = -1;
+			bool publishedVisual = false;
 
 			Stopwatch stopwatchTotal = Stopwatch.StartNew();
 			double catchUpLimit = Stopwatch.Frequency / 1000.0;
@@ -519,8 +522,12 @@ namespace DLS.Game
 					simLastMainThreadSyncFrame = mainThreadFrameCount;
 					// Update graphical state from sim
 					// Note: update graphical state even when paused so that subchips are automatically if viewed
-					UnityNativeSimBridge.SyncVisualStateToSimChip(ViewedSimChip);
-					ViewedChip.UpdateStateFromSim(ViewedSimChip, !CanEditViewedChip);
+					if (FrontendBenchmark.Mode != 0 && (FrontendBenchmark.Mode != 8 || !publishedVisual))
+					{
+						UnityNativeSimBridge.SyncVisualStateToSimChip(ViewedSimChip);
+						ViewedChip.UpdateStateFromSim(ViewedSimChip, !CanEditViewedChip);
+						publishedVisual = true;
+					}
 
 					// Log sim time
 					if (debug_logSimTime)
@@ -573,6 +580,11 @@ namespace DLS.Game
 
 				// ---- Update perf counter (measures average num ticks over last n seconds) ----
 				long elapsedMsTotal = stopwatchTotal.ElapsedMilliseconds;
+				if (useBuckets)
+				{
+					simAvgTicksPerSec = rateWindow.Add(elapsedMsTotal, completedSteps != 0, simAvgTicksPerSec);
+					continue;
+				}
 				if (completedSteps != 0) tickCounterOverTimeWindow.Enqueue(elapsedMsTotal);
 				while (tickCounterOverTimeWindow.Count > 0)
 				{

@@ -34,6 +34,7 @@ namespace DLS.Graphics
 		public static void Reset()
 		{
 			CustomizationSceneDrawer.Reset();
+			DevSceneDrawer.ClearChipNameWidths();
 		}
 	}
 }

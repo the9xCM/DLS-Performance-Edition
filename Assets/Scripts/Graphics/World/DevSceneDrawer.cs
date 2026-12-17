@@ -20,6 +20,9 @@ namespace DLS.Graphics
 		public const int DisplayHighlightState = 2;
 
 		static readonly List<WireInstance> orderedWires = new();
+		static readonly Dictionary<string, float> chipNameWidths = new(StringComparer.Ordinal);
+		static readonly bool CacheChipNameWidths = Environment.GetEnvironmentVariable("DLS_FRONTEND_NAME_CACHE") != "0";
+		static readonly bool SkipEmptyDisplayScopes = Environment.GetEnvironmentVariable("DLS_FRONTEND_EMPTY_DISPLAYS") != "0";
 		static readonly Comparison<WireInstance> WireComparison = WireOrderCompare;
 
 		// State
@@ -33,7 +36,9 @@ namespace DLS.Graphics
 			controller = Project.ActiveProject.controller;
 			canEditViewedChip = Project.ActiveProject.CanEditViewedChip;
 
+			long wireStart = FrontendBenchmark.Running ? FrontendBenchmark.Stamp : 0;
 			DrawWires();
+			if (FrontendBenchmark.Running) FrontendBenchmark.WireTicks = FrontendBenchmark.Stamp - wireStart;
 			DrawWireEditPoints(controller.wireToEdit);
 
 			// Draw dev pins and subchips (non-selected only)
@@ -167,7 +172,7 @@ namespace DLS.Graphics
 				if (element.IsSelected == drawSelectedOnly)
 				{
 					// Draw displays
-					if (element is SubChipInstance subchip)
+					if (element is SubChipInstance subchip && (!SkipEmptyDisplayScopes || subchip.Displays.Count != 0))
 					{
 						// Get sim representation of this subchip (note: if the subchip has not yet been placed, this will be null)
 						SimChip sim = chip.SimChip.TryGetSubChipFromID(subchip.ID).chip;
@@ -310,7 +315,7 @@ namespace DLS.Graphics
 			{
 				// Display on single line if name fits comfortably, otherwise use 'formatted' version (split across multiple lines)
 				string displayName = isKeyChip ? subchip.activationKeyString : subchip.MultiLineName;
-				if (Draw.CalculateTextBoundsSize(subchip.Description.Name, FontSizeChipName, FontBold).x < subchip.Size.x - PinRadius * 2.5f)
+				if (ChipNameWidth(desc.Name) < subchip.Size.x - PinRadius * 2.5f)
 				{
 					displayName = subchip.Description.Name;
 				}
@@ -335,6 +340,17 @@ namespace DLS.Graphics
 				Draw.Text(FontBold, displayName, FontSizeChipName, textPos, textAnchor, nameTextCol, ChipNameLineSpacing);
 			}
 		}
+
+		static float ChipNameWidth(string name)
+		{
+			if (!CacheChipNameWidths || name == null) return Draw.CalculateTextBoundsSize(name, FontSizeChipName, FontBold).x;
+			if (chipNameWidths.TryGetValue(name, out float width)) return width;
+			width = Draw.CalculateTextBoundsSize(name, FontSizeChipName, FontBold).x;
+			if (chipNameWidths.Count < 512) chipNameWidths.Add(name, width);
+			return width;
+		}
+
+		internal static void ClearChipNameWidths() => chipNameWidths.Clear();
 
 		public static void DrawSubchipDisplays(SubChipInstance subchip, SimChip sim = null, bool outOfBoundsDisplay = false)
 		{

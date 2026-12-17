@@ -77,6 +77,7 @@ namespace DLS.Game
 
 			if (openInMainMenu || !Application.isEditor) Main.LoadMainMenu();
 			else Main.CreateOrLoadProject(testProjectName, openA ? chipToOpenA : chipToOpenB);
+			if (!FrontendQualification.TryLaunch()) FrontendBenchmark.Launch();
 
 		}
 

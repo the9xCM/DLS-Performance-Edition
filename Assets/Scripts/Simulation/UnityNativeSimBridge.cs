@@ -26,6 +26,12 @@ namespace DLS.Simulation
 		static readonly object _syncLock = new();
 		static readonly Stopwatch _metricsClock = Stopwatch.StartNew();
 		static UnitySimAudio _publishedAudio;
+		static readonly bool cacheRootInputs = Environment.GetEnvironmentVariable("DLS_FRONTEND_INPUT_CACHE") != "0";
+		static readonly bool profileBridge = Environment.GetEnvironmentVariable("DLS_FRONTEND_BRIDGE_PROFILE") == "1";
+		static DevPinInstance[] _lastInputPins;
+		static uint[] _lastInputValues = Array.Empty<uint>();
+		static int _bridgeCalls, _bridgeSamples;
+		static long _bridgeLockTicks, _bridgeInputTicks, _bridgeStepTicks, _bridgeAudioTicks;
 
 		static ISimulationBackend _backend;
 		static ISimulationInstance _instance;
@@ -99,7 +105,7 @@ namespace DLS.Simulation
 
 				var options = new SimulationOptions
 				{
-					Seed = seed ?? Environment.TickCount,
+					Seed = seed ?? (FrontendBenchmark.Running ? 21 : Environment.TickCount),
 					StepsPerClockTransition = stepsPerClockTransition,
 					EnableAudio = true,
 					StrictPrngParity = true,
@@ -107,6 +113,7 @@ namespace DLS.Simulation
 				};
 
 				_instance = GetBackend().CreateInstance(liveRootDesc, coreLib, options);
+				_lastInputPins = null;
 				_boundRootSimChip = rootSimChip;
 				_cachedViewedSimChip = null;
 				_visualBindings.Clear();
@@ -164,6 +171,7 @@ namespace DLS.Simulation
 
 				try
 				{
+					_lastInputPins = null;
 					if (!_instance.TryUpdateSubChipInternalState(update.subChipId, update.data))
 					{
 						HaltSimulationUnsafe($"TryUpdateSubChipInternalState returned false for subchip ID={update.subChipId}. Reload or reset the circuit to resynchronize.");
@@ -228,6 +236,7 @@ namespace DLS.Simulation
 					};
 
 					_instance.ApplyModification(in req);
+					_lastInputPins = null;
 					_cachedViewedSimChip = null;
 					_visualBindings.Clear();
 
@@ -246,6 +255,7 @@ namespace DLS.Simulation
 			_loggedHaltNotice = false;
 			_instance?.Dispose();
 			_instance = null;
+			_lastInputPins = null;
 			_cachedViewedSimChip = null;
 			_visualBindings.Clear();
 			while (_pendingMemoryUpdates.TryDequeue(out _)) { }
@@ -290,6 +300,7 @@ namespace DLS.Simulation
 					if (bit >= 0) mask |= 1UL << bit;
 				}
 			}
+			if (FrontendBenchmark.ClockKeyHeld) mask |= 1UL << ('C' - 'A');
 			inst.Keyboard.SetKeyMask(mask);
 		}
 
@@ -299,8 +310,11 @@ namespace DLS.Simulation
 		/// </summary>
 		public static int StepSimulation(SimChip rootSimChip, DevPinInstance[] inputPins, UnitySimAudio unityAudio, int stepsToRun = 1)
 		{
+			bool sample = profileBridge && (++_bridgeCalls & 255) == 0;
+			long start = sample ? Stopwatch.GetTimestamp() : 0;
 			lock (_syncLock)
 			{
+				long entered = sample ? Stopwatch.GetTimestamp() : 0;
 				if (_simulationHalted)
 				{
 					if (!_loggedHaltNotice)
@@ -319,25 +333,64 @@ namespace DLS.Simulation
 
 				_instance.SetStepsPerClockTransition(Simulator.stepsPerClockTransition);
 
-				// Root DevPinInstance addresses store the dev pin's ID in PinOwnerID (matching SimChip.GetSimPinFromAddress)
-				for (int i = 0; i < inputPins.Length; i++)
+				if (cacheRootInputs)
 				{
-					DevPinInstance input = inputPins[i];
-					uint playerState = input.Pin.PlayerInputState;
-					input.Pin.State = playerState;
-					_instance.SetRootInputByPinId(input.Pin.Address.PinOwnerID, playerState);
+					bool refresh = _lastInputPins != inputPins;
+					if (refresh)
+					{
+						_lastInputPins = inputPins;
+						if (_lastInputValues.Length < inputPins.Length)
+							_lastInputValues = new uint[inputPins.Length];
+					}
+					for (int i = 0; i < inputPins.Length; i++)
+					{
+						var pin = inputPins[i].Pin;
+						uint value = pin.PlayerInputState;
+						pin.State = value;
+						if (!refresh && _lastInputValues[i] == value) continue;
+						_instance.SetRootInputByPinId(pin.Address.PinOwnerID, value);
+						_lastInputValues[i] = value;
+					}
+				}
+				else
+				{
+					// Root DevPinInstance addresses store the dev pin's ID in PinOwnerID (matching SimChip.GetSimPinFromAddress)
+					for (int i = 0; i < inputPins.Length; i++)
+					{
+						DevPinInstance input = inputPins[i];
+						uint playerState = input.Pin.PlayerInputState;
+						input.Pin.State = playerState;
+						_instance.SetRootInputByPinId(input.Pin.Address.PinOwnerID, playerState);
+					}
 				}
 
+				long beforeStep = sample ? Stopwatch.GetTimestamp() : 0;
 				BatchStepResult steps = _instance.StepBatch(stepsToRun);
+				long afterStep = sample ? Stopwatch.GetTimestamp() : 0;
 				Simulator.simulationFrame = _instance.SimulationFrame;
 
 				PublishAudioUnsafe(unityAudio);
+				if (sample)
+				{
+					_bridgeLockTicks += entered - start;
+					_bridgeInputTicks += beforeStep - entered;
+					_bridgeStepTicks += afterStep - beforeStep;
+					_bridgeAudioTicks += Stopwatch.GetTimestamp() - afterStep;
+					_bridgeSamples++;
+				}
 
 				double now = _metricsClock.Elapsed.TotalSeconds;
 				if (now - _lastMetricsLogTime >= 5.0)
 				{
 					_lastMetricsLogTime = now;
 					SimulationMetrics m = _instance.GetMetrics();
+					if (_bridgeSamples > 0)
+					{
+						double ns = 1e9 / Stopwatch.Frequency / _bridgeSamples;
+						Debug.Log(FormattableString.Invariant($"[DLS Bridge Profile] samples={_bridgeSamples} lock_ns={ns * _bridgeLockTicks:F0} input_ns={ns * _bridgeInputTicks:F0} step_ns={ns * _bridgeStepTicks:F0} audio_ns={ns * _bridgeAudioTicks:F0}"));
+						_bridgeSamples = 0;
+						_bridgeLockTicks = _bridgeInputTicks = _bridgeStepTicks = _bridgeAudioTicks = 0;
+					}
 					Debug.Log(FormattableString.Invariant($"[DLS Native Metrics] TimeS={now:F6}, Backend={m.BackendKind}, NativeSteps={m.NativeSteps}, NativeBatches={m.NativeBatches}, TotalSteps={m.TotalSteps}, IdleSkipped={m.IdleSkippedSteps}, GateEvals={m.GateEvaluations}"));
 				}
 				return steps.RealSteps;
@@ -473,6 +526,44 @@ namespace DLS.Simulation
 			_cachedViewedSimChip = viewed;
 		}
 
+		internal static string MeasureDiagnosticKernel(int steps, int batch)
+		{
+			if (steps < 1 || batch < 1) throw new ArgumentOutOfRangeException();
+			lock (_syncLock)
+			{
+				for (int i = 0; i < _instance.RootInputCount; i++) _instance.SetRootInput(i, 0);
+				Advance(131072);
+				SimulationMetrics initial = _instance.GetMetrics();
+				long started = Stopwatch.GetTimestamp();
+				Advance(steps);
+				double seconds = (Stopwatch.GetTimestamp() - started) / (double)Stopwatch.Frequency;
+				SimulationMetrics end = _instance.GetMetrics();
+				SimulationSnapshot final = _instance.CaptureSnapshot();
+				return FormattableString.Invariant(
+					$"batch={batch} total={end.TotalSteps-initial.TotalSteps} native={end.NativeSteps-initial.NativeSteps} gate_evals={end.GateEvaluations-initial.GateEvaluations} sps={steps/seconds:F2} digest={final.ComputeObservableDigest():X16}");
+			}
+
+			void Advance(int remaining)
+			{
+				while (remaining > 0)
+				{
+					int chunk = Math.Min(remaining, batch);
+					_instance.StepBatch(chunk);
+					remaining -= chunk;
+				}
+			}
+		}
+
+		internal static SimulationSnapshot CaptureDiagnosticSnapshot()
+		{
+			lock (_syncLock) return _instance.CaptureSnapshot();
+		}
+
+		internal static void SetDiagnosticKeyboardMask(ulong mask)
+		{
+			lock (_syncLock) _instance.Keyboard.SetKeyMask(mask);
+		}
+
 		public static bool TryGetMetrics(out SimulationMetrics metrics)
 		{
 			lock (_syncLock)
@@ -501,6 +592,8 @@ namespace DLS.Simulation
 			_instanceGeneration++;
 			_instance?.Dispose();
 			_instance = null;
+			_lastInputPins = null;
+			_lastInputValues = Array.Empty<uint>();
 			_boundRootSimChip = null;
 			_simulationHalted = false;
 			_haltReason = null;
