@@ -710,10 +710,12 @@ static int watchable_operation(const scalar_context *ctx, scalar_operation op)
 {
     if (op.kind != BUILTIN || ctx->pure[op.chip]) return group_eligible(ctx, op);
     int op_code = ctx->ir.gates[ctx->gate_by_chip[op.chip]].op;
-    if (!(op_code == RAM8 || op_code == ROM256X16 || op_code == PULSE)) return 0;
-    const scalar_chip *root = ctx->chips;
-    for (int32_t i = 0; i < root->child_count; i++)
-        if (ctx->children[root->child_start + i] == op.chip) return 0;
+    if (op_code != NOP) {
+        if (op_code != RAM8 && op_code != ROM256X16 && op_code != PULSE) return 0;
+        int32_t bit = op.chip - 1;
+        if (bit < 0 || bit >= ctx->schedule_count ||
+            (ctx->schedule_dirty[bit >> 6] & (UINT64_C(1) << (bit & 63)))) return 0;
+    }
     for (int32_t edge = op.start; edge < op.start + op.count; edge++)
         if (ctx->replay_sources[edge] >= 0) return 0;
     return 1;
@@ -723,6 +725,15 @@ static void plan_sparse(scalar_context *ctx, size_t word_count)
 {
     size_t slots = (size_t)ctx->ir.slot_count;
     memset(ctx->watch_offsets, 0, (slots + 1) * sizeof(*ctx->watch_offsets));
+    /* Borrow the unarmed dirty bitmap for root membership during planning.
+     * The first replay overwrites it with every operation armed. */
+    memset(ctx->schedule_dirty, 0, word_count * sizeof(*ctx->schedule_dirty));
+    const scalar_chip *root = ctx->chips;
+    for (int32_t i = 0; i < root->child_count; i++) {
+        int32_t bit = ctx->children[root->child_start + i] - 1;
+        if (bit >= 0 && bit < ctx->schedule_count)
+            ctx->schedule_dirty[bit >> 6] |= UINT64_C(1) << (bit & 63);
+    }
     memset(ctx->schedule_required, 0, word_count * sizeof(*ctx->schedule_required));
     for (int32_t i = 0; i < ctx->schedule_count; i++) {
         if (watchable_operation(ctx, ctx->schedule[i])) record_operation_watches(ctx, i, 0);
