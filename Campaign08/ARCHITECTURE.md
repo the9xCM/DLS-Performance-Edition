@@ -1,0 +1,25 @@
+# Campaign 08 architecture
+
+## Execution contract
+
+The production change is confined to the worklist planner and sparse primitive effects in native/dls_sim_native.c and native/dls_scalar_effects.inc. The ABI remains 14 with a 600-byte scalar context. Retain all three DLLs. The original compact and dense fallback DLLs, managed assemblies, Unity data and frontend are byte-identical. Compiler target is portable x86-64 tuned for Zen 3. No new hardware feature requirement.
+
+DLS.Core flattens the circuit into an ordered replay schedule and contiguous slots, gates, routes, memory and dirty sets. Stock-compatible recursive visits determine order and PCG consumption. Readiness analysis determines when the fixed schedule and derived single-writer arrivals are legal. The engine already supports a persistent pinned session, multiple native ticks, lazy arrival publication, bitwise buses carrying floating flags, NAND fusion, clean spans, adaptive sparse replay and prior dense fallback. Native batches still advance individual frames with the exact seed stream. Unity normally advances one tick per call during the interactive runs here. The project still governs the number of clock transitions.
+
+## Change
+
+The old sparse planner made every non-pure builtin mandatory. On the 13,542-operation TTA32-SC idle schedule the counter build saw 479.7 visits per tick. Of those, 255 were RAM, 62 ROM, 64 pulse and 42 no-op primitives. These are visit counts, not estimates of CPU cycles. Marking all of them as pure would be incorrect. The new plan only allows omission of a repeated operation under these conditions.
+
+- Existing watches cover inputs, outputs, routes and possible external writers. An earlier operation dirtied later stays pending for the next tick. A later operation dirtied earlier is still eligible this tick. Re-arming the schedule after planning or dense replay forces a full pass.
+- Any contested outgoing delivery remains mandatory. The first and subsequent drivers, arrival sources, high flags, and PCG draws retain the original order. The new cases use the same evaluator and propagation code as before.
+- The managed memory editor addresses immediate children by ID. Keep RAM, ROM and pulse at that boundary mandatory. More deeply nested state is private to the evaluator under the current API. A topology edit flushes and recompiles it. If a future API permits direct writes into nested internal memory it must invalidate the corresponding operation before execution.
+- For nested RAM a settled input tuple cannot write twice without a new edge. A held read returns the same word. Address 256 aliases clock history and can violate this argument, so it explicitly rearms through its address watch. Larger addresses still fault. Nested ROM reads are deterministic until the address changes. Every active pulse rearms itself through its input watch, including the tick after decrement to zero. A no-op has no time-dependent effects, but still delivers changing routes.
+- The first plan borrows the unarmed dirty bitmap for root-child membership. Indices outside that extent fall back to mandatory execution. First replay overwrites scratch bits. There is no new persistent allocation or per-tick table build. Existing watch capacity covers each gate pin once and up to two subscriptions per route.
+
+## Scope and alternatives
+
+The decision is structural, using primitive type, edit reachability and route ownership. No processor recognition or emulation. No change to application files, signal representation, clock, keyboard polling, queue policy or UI. Gate evaluations legitimately decrease while native logical step counts and ordered state must match.
+
+The first implementation checked the root child list per memory. The final version avoids that product and watches inert routes. The effects of those two last refinements were measured together. A full scan of the remaining schedule bitmap, sequential bit selection, atomic keyboard reads, RAM clock transitions and changing ALU paths still cost time. The profiler observed 40 key visits per idle step. Consolidating concurrent key loads across multiple gates would need an explicit sampling guarantee. Holding them across ticks could hide an event.
+
+Foregoing a separate generated JIT and worker scheduler was an engineering decision. Existing compilation already precomputes operand routes, readiness, and subscriptions. The active baseline spent time repeatedly revisiting sequential primitives. Removing those visits cut average active evaluations from roughly 505 to 102. Fixed propagation order, interleaved writes, first fault behavior and the shared PRNG constrain speculative parallelism. Multiple nanosecond-scale barriers per step would have to compete with a complete active tick of about 2.3 microseconds headless. No general multicore speedup, JIT result or cache-miss reduction is claimed. Native compiler vectorization trials are recorded separately. Unordered vector scatter and global value deduplication were excluded because ordered arrivals are observable.
