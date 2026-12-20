@@ -1,0 +1,10 @@
+135 rollback files identical
+18 Hydro32 files identical
+84 chip files identical
+165 C# files inspected, changed ['Assets/Scripts/Core/Simulation/Backends/NativeScalarBackend.cs', 'Assets/Scripts/Core/Simulation/Backends/NativeScalarSession.cs']
+Plugin hashes in build match clean staging
+Diagnostic positive controls {'DLS.Core.dll': ['EmergencyFlight', 'EM_FRAME'], 'DLS.dll': ['EmergencyFlight', 'emergency_read', 'FlushFlight', 'EM_INPUTS', 'EM_TARGET', 'DLS_MATRIX_KEYS', '.flight.csv', '.trigger.csv', 'Stimulate'], 'dls_sim_native.dll': ['emergency_read']}
+93 clean files scanned with zero diagnostic matches
+Stimulus-only overlay differences before ['DigitalLogicSimulator_Data/Managed/DLS.dll']
+Stimulus-only overlay differences after ['DigitalLogicSimulator_Data/Managed/DLS.dll']
+Verified C:\Users\NTCommander\Documents\Codex\dls-campaign\Emergency-Stabilization

@@ -1,3 +1,9 @@
+# Emergency stabilization update
+
+The current isolated production code is c07d685, based on Campaign 08 (08421bb). The signed-frame native fallback is corrected. See the [current handoff](Emergency/HANDOFF.md), [investigation](Emergency/REPORT.md), [test results and limitations](Emergency/TEST_RESULTS.md), [experiment ledger](Emergency/EXPERIMENT_LEDGER.md) and [external regression kit procedure](Emergency/REPRODUCE.md). Player and evidence files remain separate from this repository.
+
+## Previous record
+
 # Native Replay Kernel Optimization handoff
 
 The qualified implementation is `436799d24e2ba04fceb77b92ae1002cde035cdcc`. The complete release checkpoint is tagged `campaign/native-replay-optimization`. The Windows player is `C:/Users/NTCommander/Documents/Codex/dls-campaign/NativeReplay-Optimization/DigitalLogicSimulator.exe`. The preceding source is `5b7d181b2a86513cf3628652447a964bef321972` at `campaign/feedback-ring-stabilization`. Its player is `C:/Users/NTCommander/Documents/Codex/dls-campaign/FeedbackRing-Stabilization/DigitalLogicSimulator.exe`.

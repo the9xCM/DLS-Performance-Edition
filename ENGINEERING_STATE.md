@@ -1,3 +1,9 @@
+# Emergency stabilization update
+
+The current isolated production code is c07d685, based on Campaign 08 (08421bb). The signed-frame native fallback is corrected. See the [current handoff](Emergency/HANDOFF.md), [investigation](Emergency/REPORT.md), [test results and limitations](Emergency/TEST_RESULTS.md), [experiment ledger](Emergency/EXPERIMENT_LEDGER.md) and [external regression kit procedure](Emergency/REPRODUCE.md). Player and evidence files remain separate from this repository.
+
+## Previous record
+
 # Engineering state
 
 **Updated December 6, 2026**

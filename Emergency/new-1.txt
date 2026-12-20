@@ -1,0 +1,19 @@
+Outer08 start=2147483450 frame=-2147483426 elapsed=420 native=418 faults=4
+Outer08 start=4294967100 frame=224 elapsed=420 native=418 faults=4
+Outer08 start=6442450880 frame=-2147483292 elapsed=420 native=418 faults=4
+ALU-8 start=2147483450 frame=-2147483426 elapsed=420 native=420 faults=0
+ALU-8 start=4294967100 frame=224 elapsed=420 native=420 faults=0
+ALU-8 start=6442450880 frame=-2147483292 elapsed=420 native=420 faults=0
+FEEDBACK-MIXED start=2147483450 frame=-2147483426 elapsed=420 native=420 faults=0
+FEEDBACK-MIXED start=4294967100 frame=224 elapsed=420 native=420 faults=0
+FEEDBACK-MIXED start=6442450880 frame=-2147483292 elapsed=420 native=420 faults=0
+FEEDBACK-LONG start=2147483450 frame=-2147483426 elapsed=420 native=420 faults=0
+FEEDBACK-LONG start=4294967100 frame=224 elapsed=420 native=420 faults=0
+FEEDBACK-LONG start=6442450880 frame=-2147483292 elapsed=420 native=420 faults=0
+BuzzTest start=2147483450 frame=-2147483426 elapsed=420 native=420 faults=0
+BuzzTest start=4294967100 frame=224 elapsed=420 native=420 faults=0
+BuzzTest start=6442450880 frame=-2147483292 elapsed=420 native=420 faults=0
+ADDER-8 start=2147483450 frame=-2147483426 elapsed=420 native=420 faults=0
+ADDER-8 start=4294967100 frame=224 elapsed=420 native=420 faults=0
+ADDER-8 start=6442450880 frame=-2147483292 elapsed=420 native=420 faults=0
+matched=7560 nativeContinuityFailures=0
