@@ -583,7 +583,9 @@ namespace DLS.Core.Simulation.Backends
 				int result;
 				if (!supportsOrderedWorklist)
 					result = reorder ? dls_scalar_reorder(&batch) : dls_scalar_step(&batch);
-				else if (retainedEvaluatorAvailable && nativeWatchOffsets == null)
+				// The legacy compact plugin accepts only nonnegative, nonwrapping frames.
+				else if (retainedEvaluatorAvailable && nativeWatchOffsets == null &&
+					unchecked((uint)State.SimulationFrame) < int.MaxValue)
 					result = reorder ? DenseReorder(&batch) : DenseStep(&batch);
 				else
 					result = RunOrderedWorklistBatch(ref batch, reorder);
