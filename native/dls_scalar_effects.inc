@@ -85,6 +85,10 @@ static inline int evaluate(scalar_context *ctx, int32_t chip, int watch_groups)
         if (words[1] == 0 && high && words[2] == 0) words[1] = words[0];
         if (words[1] > 0) {
             words[1]--;
+#ifdef SPARSE_EFFECTS
+            /* Include the release tick after the countdown reaches zero. */
+            INVALIDATE_SLOT(ctx, gate.in0);
+#endif
             emit_slot(ctx, gate.out0, 1, watch_groups);
         } else emit_slot(ctx, gate.out0, value >> 16 ? DISCONNECTED : 0, watch_groups);
         words[2] = high;
@@ -98,6 +102,11 @@ static inline int evaluate(scalar_context *ctx, int32_t chip, int watch_groups)
         words[256] = high;
         if (rising && (input[gate.in0 + 3] & 1u))
             memset(words, 0, 256 * sizeof(*words));
+#ifdef SPARSE_EFFECTS
+        /* Address 256 aliases edge history. A write can create a new
+         * rising edge even with held inputs. Revisit on the next tick. */
+        if (address == 256) INVALIDATE_SLOT(ctx, gate.in0);
+#endif
         if (address >= 257) return 0;
         if (rising && !(input[gate.in0 + 3] & 1u) && (input[gate.in0 + 2] & 1u))
             words[address] = (uint16_t)input[gate.in0 + 1];

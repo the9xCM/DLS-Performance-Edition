@@ -226,12 +226,14 @@ static inline void invalidate_sparse_slot(scalar_context *ctx, int32_t slot)
 #include "dls_scalar_effects.inc"
 #undef INVALIDATE_SLOT
 
+#define SPARSE_EFFECTS
 #define INVALIDATE_SLOT invalidate_sparse_slot
 #define emit_slot emit_sparse_slot
 #define propagate propagate_sparse
 #define evaluate evaluate_sparse
 #define replay_fused_nand replay_sparse_nand
 #include "dls_scalar_effects.inc"
+#undef SPARSE_EFFECTS
 #undef replay_fused_nand
 #undef evaluate
 #undef propagate
@@ -418,7 +420,7 @@ EXPORT int32_t dls_scalar_reorder(scalar_context *ctx)
 
 /* A clean group can elide only deliveries with derived metadata and pure gates.
  * Any ordinary-frame change to a watched slot invalidates its groups. */
-static int group_eligible(scalar_context *ctx, scalar_operation op)
+static int group_eligible(const scalar_context *ctx, scalar_operation op)
 {
     if (is_builtin(op.kind) && !ctx->pure[op.chip]) return 0;
     for (int32_t edge = op.start; edge < op.start + op.count; edge++)
@@ -701,13 +703,29 @@ static void record_operation_watches(scalar_context *ctx, int32_t index, int fil
     }
 }
 
+/* A nested memory can be changed only by its own evaluator. Root
+ * children also allow out-of-band internal-state edits, so keep polling
+ * those. Never suppress a delivery that participates in contention. */
+static int watchable_operation(const scalar_context *ctx, scalar_operation op)
+{
+    if (op.kind != BUILTIN || ctx->pure[op.chip]) return group_eligible(ctx, op);
+    int op_code = ctx->ir.gates[ctx->gate_by_chip[op.chip]].op;
+    if (!(op_code == RAM8 || op_code == ROM256X16 || op_code == PULSE)) return 0;
+    const scalar_chip *root = ctx->chips;
+    for (int32_t i = 0; i < root->child_count; i++)
+        if (ctx->children[root->child_start + i] == op.chip) return 0;
+    for (int32_t edge = op.start; edge < op.start + op.count; edge++)
+        if (ctx->replay_sources[edge] >= 0) return 0;
+    return 1;
+}
+
 static void plan_sparse(scalar_context *ctx, size_t word_count)
 {
     size_t slots = (size_t)ctx->ir.slot_count;
     memset(ctx->watch_offsets, 0, (slots + 1) * sizeof(*ctx->watch_offsets));
     memset(ctx->schedule_required, 0, word_count * sizeof(*ctx->schedule_required));
     for (int32_t i = 0; i < ctx->schedule_count; i++) {
-        if (group_eligible(ctx, ctx->schedule[i])) record_operation_watches(ctx, i, 0);
+        if (watchable_operation(ctx, ctx->schedule[i])) record_operation_watches(ctx, i, 0);
         else ctx->schedule_required[i >> 6] |= UINT64_C(1) << (i & 63);
     }
     for (size_t slot = 1; slot <= slots; slot++) ctx->watch_offsets[slot] += ctx->watch_offsets[slot - 1];
