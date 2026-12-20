@@ -77,7 +77,7 @@ namespace DLS.Core.Simulation.Backends
 		internal static readonly Lazy<bool> NativeAvailable = new Lazy<bool>(ProbeNative);
 		static bool supportsOrderedWorklist;
 		static bool retainedEvaluatorAvailable;
-		static bool supportsSessionCommands;
+		static bool supportsSessionCommands, supportsSignedFrames;
 
 		long NativePayload => nativePins == null ? 0 :
 			(nativePins.LongLength + nativeSchedule.LongLength) * 16
@@ -483,13 +483,18 @@ namespace DLS.Core.Simulation.Backends
 			return shape.inputs >= 0 && chip.InputCount >= shape.inputs && chip.OutputCount >= shape.outputs;
 		}
 
+		// Keep the signed rollover tick isolated. Stock CLOCK uses signed
+		// division and reorder uses the pre-step frame, including negative values.
+		static int NativeSpan(int frame) => frame <= int.MaxValue - NativeBatchLimit
+			? NativeBatchLimit : frame == int.MaxValue ? 1 : int.MaxValue - frame;
+
 		void StepNativeOrManaged(int count)
 		{
 			bool hasBuzzer = nativeBuzzerNotes != null;
 			while (count > 0)
 			{
 				int frame = State.SimulationFrame;
-				if (frame < 0 || frame == int.MaxValue)
+				if ((frame < 0 || frame == int.MaxValue) && !supportsSignedFrames)
 				{
 					StepManaged(1);
 					count--;
@@ -498,7 +503,7 @@ namespace DLS.Core.Simulation.Backends
 				bool audioFrame = hasBuzzer || Audio.HasInput || Audio.IsSmoothing;
 				if (count > 1 && !audioFrame && !hasAddressedMemory && CanBatchAcrossReorder(frame))
 				{
-					int span = Math.Min(count, Math.Min(NativeBatchLimit, int.MaxValue - frame));
+					int span = Math.Min(count, NativeSpan(frame));
 					RunNative(span, false, reorder: frame % 100 == 0);
 					count -= span;
 					continue;
@@ -512,7 +517,13 @@ namespace DLS.Core.Simulation.Backends
 
 				// Memory and pitch faults must leave future frame seeds untouched.
 				// Audible state must be updated after each successful frame.
-				int batch = hasAddressedMemory || audioFrame ? 1 : Math.Min(count, Math.Min(100 - frame % 100, int.MaxValue - frame));
+				int batch = 1;
+				if (!hasAddressedMemory && !audioFrame && count > 1)
+				{
+					int phase = frame % 100;
+					int untilReorder = phase < 0 ? -phase : 100 - phase;
+					batch = Math.Min(count, Math.Min(untilReorder, NativeSpan(frame)));
+				}
 				RunNative(batch, audioFrame);
 				count -= batch;
 			}
@@ -563,7 +574,7 @@ namespace DLS.Core.Simulation.Backends
 					EdgeCount = ir.ArrivalTargets.Length, Memory = chipMemory, KeyboardMask = keyboardMask,
 					Chips = chips, Children = childIndices, Choose = orderChoicePointer, ReorderAll = State.NeedsOrderPass ? 1 : 0,
 					BuzzerNotes = notes, ReadyFinal = readyFinal, ReadyCounts = readyCounts, ReadyEvents = readyEvents,
-					ReadyPlan = State.TotalSteps == State.SimulationFrame ? nativeReadyPlan : EagerReadyPlan,
+					ReadyPlan = unchecked((int)State.TotalSteps) == State.SimulationFrame ? nativeReadyPlan : EagerReadyPlan,
 					ReadyCurrent = nativeReadyCurrent, ReplaySources = replaySources,
 					PendingArrivals = nativePendingArrivals, PendingFrame = nativePendingFrame,
 					GroupWatch = groupWatch, Groups = groups, GroupDirty = nativeGroupDirty, GroupCount = nativeGroupCount,
@@ -596,8 +607,8 @@ namespace DLS.Core.Simulation.Backends
 				throw new InvalidOperationException("Native scalar batch rejected its frame bounds.");
 
 			nativeGroupedOperationsAvoided += batch.GroupedOperationsAvoided;
-			State.CanDynamicReorderThisFrame = (batch.Ir.SimulationFrame - 1) % 100 == 0;
-			State.TotalSteps += batch.Ir.SimulationFrame - State.SimulationFrame;
+			State.CanDynamicReorderThisFrame = unchecked(batch.Ir.SimulationFrame - 1) % 100 == 0;
+			State.TotalSteps += unchecked(batch.Ir.SimulationFrame - State.SimulationFrame);
 			State.SimulationFrame = batch.Ir.SimulationFrame;
 			if (reorder)
 			{

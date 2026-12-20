@@ -29,7 +29,13 @@ namespace DLS.Core.Simulation.Backends
 
 		static unsafe bool ProbeSessionCommands()
 		{
-			try { return sizeof(NativeCommand) == 40 && dls_scalar_session_contract() == (1u << 16 | 40u); }
+			try
+			{
+				if (sizeof(NativeCommand) != 40) return false;
+				uint contract = dls_scalar_session_contract();
+				supportsSignedFrames = contract == (2u << 16 | 40u);
+				return supportsSignedFrames || contract == (1u << 16 | 40u);
+			}
 			catch (EntryPointNotFoundException) { return false; }
 		}
 
@@ -142,7 +148,7 @@ namespace DLS.Core.Simulation.Backends
 					{
 						Steps = steps, Frame = State.SimulationFrame, ClockPeriod = State.StepsPerClockTransition,
 						ForcedClock = State.ForcedClockState, PcgCalls = State.Pcg.RandomBoolCalls,
-						ReorderAll = State.NeedsOrderPass ? 1 : 0, Eager = State.TotalSteps != State.SimulationFrame ? 1 : 0,
+						ReorderAll = State.NeedsOrderPass ? 1 : 0, Eager = unchecked((int)State.TotalSteps) != State.SimulationFrame ? 1 : 0,
 						KeyboardMask = keyboardMask
 					};
 					result = dls_scalar_run_session(pointer, &command);
@@ -155,7 +161,7 @@ namespace DLS.Core.Simulation.Backends
 
 		unsafe bool CanBatchAcrossReorder(int frame)
 		{
-			if (!useSessionCommands || nativeContext == null || State.NeedsOrderPass || State.TotalSteps != frame) return false;
+			if (!useSessionCommands || nativeContext == null || State.NeedsOrderPass || unchecked((int)State.TotalSteps) != frame) return false;
 			var lease = nativeContext;
 			ref NativeBatch bound = ref lease.Batch->Dense;
 			bool fixedOrder = bound.ReadyPlan == FixedOrderReadyPlan && bound.ReadyCurrent != 0;
@@ -175,7 +181,7 @@ namespace DLS.Core.Simulation.Backends
 			batch.Ir.GateEvaluations = batch.Swaps = batch.GroupedOperationsAvoided = 0;
 			batch.BuzzerNoteCount = 0;
 			batch.ReorderAll = State.NeedsOrderPass ? 1 : 0;
-			if (State.TotalSteps != State.SimulationFrame) batch.ReadyPlan = EagerReadyPlan;
+			if (unchecked((int)State.TotalSteps) != State.SimulationFrame) batch.ReadyPlan = EagerReadyPlan;
 			batch.KeyboardMask = keyboardMask;
 			int result = reorder ? dls_scalar_reorder(pointer) : dls_scalar_step(pointer);
 			batch.KeyboardMask = null;

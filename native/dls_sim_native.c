@@ -315,6 +315,31 @@ static void materialize_pending_arrivals(scalar_context *ctx)
 }
 
 static inline int replay_frame(scalar_context *ctx, int lazy_ready, int watch_groups);
+/* The observable frame is the signed low word of elapsed ticks. Keep
+ * stock signed clock division and reorder cadence without C signed overflow.
+ * The ABI 13 plugins reject negative frames and the wrap step. For these
+ * frames use the local ordered evaluator, including dense replay. */
+static inline int legacy_frame(int32_t frame)
+{
+    return (uint32_t)frame < (uint32_t)INT32_MAX;
+}
+
+static inline void advance_frame(ir_context *ir)
+{
+    ir->simulation_frame = ir->simulation_frame == INT32_MAX ? INT32_MIN : ir->simulation_frame + 1;
+}
+
+static inline int valid_span(int32_t frame, int32_t count)
+{
+    return count == 1 || frame <= INT32_MAX - count;
+}
+
+static inline int ordinary_span(int32_t frame)
+{
+    int phase = frame % 100;
+    return phase < 0 ? -phase : phase ? 100 - phase : 1;
+}
+
 static int replay_sparse_frame(scalar_context *ctx);
 
 static inline void record_dense_sample(scalar_context *ctx, int64_t previous_evaluations, int32_t frames)
@@ -360,20 +385,20 @@ static inline void invalidate_sparse_after_visit(scalar_context *ctx)
 EXPORT int32_t dls_scalar_reorder(scalar_context *ctx)
 {
     int sparse = can_use_sparse(ctx);
-    if (retained_reorder && !sparse) return retained_reorder(ctx);
+    if (retained_reorder && !sparse && legacy_frame(ctx->ir.simulation_frame)) return retained_reorder(ctx);
     ir_context *ir = &ctx->ir;
-    if (ir->max_steps != 1 || ir->simulation_frame < 0 || ir->simulation_frame == INT32_MAX ||
+    if (ir->max_steps != 1 ||
         (!ctx->reorder_all && ir->simulation_frame % 100 != 0) || ctx->chip_count < 1)
         return 0;
     int fixed_order = !ctx->reorder_all && ctx->ready_plan == READY_FIXED_ORDER && ctx->ready_current;
     if (fixed_order && sparse && use_sparse(ctx)) {
         ir->pcg_state = ctx->frame_seeds[0];
-        ir->simulation_frame++;
+        advance_frame(ir);
         int complete = replay_sparse_frame(ctx);
         ir->real_steps = ir->steps_done = complete;
         return complete ? 1 : -1;
     }
-    if (retained_reorder) {
+    if (retained_reorder && legacy_frame(ir->simulation_frame)) {
         int64_t before = ir->gate_evaluations;
         int result = retained_reorder(ctx);
         if (!fixed_order) invalidate_sparse_after_visit(ctx);
@@ -382,7 +407,7 @@ EXPORT int32_t dls_scalar_reorder(scalar_context *ctx)
     }
     if (fixed_order) {
         ir->pcg_state = ctx->frame_seeds[0];
-        ir->simulation_frame++;
+        advance_frame(ir);
         int watch_groups = ctx->group_count != 0 && ctx->group_sample_frames >= 0;
         int64_t before = ir->gate_evaluations;
         for (int32_t input = 0; input < ir->root_input_count; input++)
@@ -398,7 +423,7 @@ EXPORT int32_t dls_scalar_reorder(scalar_context *ctx)
     }
     materialize_pending_arrivals(ctx);
     ir->pcg_state = ctx->frame_seeds[0];
-    ir->simulation_frame++;
+    advance_frame(ir);
     for (int32_t input = 0; input < ir->root_input_count; input++)
         ir->slots[ir->root_input_slots[input]] = ir->root_input_shadow[input];
 
@@ -861,7 +886,7 @@ static __attribute__((noinline)) int32_t replay_adaptive_batch(scalar_context *c
     for (int32_t step = 0; step < ir->max_steps; step++) {
         if (lazy_ready && use_sparse(ctx)) {
             ir->pcg_state = seeds[step];
-            ir->simulation_frame++;
+            advance_frame(ir);
             if (!replay_sparse_frame(ctx)) return -1;
         } else {
             if (!lazy_ready && ctx->sparse_state == 2) {
@@ -869,7 +894,7 @@ static __attribute__((noinline)) int32_t replay_adaptive_batch(scalar_context *c
                 ctx->sparse_samples = 0;
             }
             int64_t before = ir->gate_evaluations;
-            if (retained_step) {
+            if (retained_step && legacy_frame(ir->simulation_frame)) {
                 int32_t remaining = requested - step;
                 int32_t sample = remaining < DENSE_SAMPLE_TICKS ? remaining : DENSE_SAMPLE_TICKS;
                 ctx->frame_seeds = seeds + step;
@@ -883,7 +908,7 @@ static __attribute__((noinline)) int32_t replay_adaptive_batch(scalar_context *c
                 continue;
             }
             ir->pcg_state = seeds[step];
-            ir->simulation_frame++;
+            advance_frame(ir);
             if (!replay_dense_frame(ctx, lazy_ready)) return -1;
             record_dense_sample(ctx, before, 1);
         }
@@ -897,9 +922,9 @@ static __attribute__((noinline)) int32_t replay_adaptive_batch(scalar_context *c
 EXPORT int32_t dls_scalar_step(scalar_context *ctx)
 {
     int sparse = can_use_sparse(ctx);
-    if (retained_step && !sparse) return retained_step(ctx);
+    if (retained_step && !sparse && legacy_frame(ctx->ir.simulation_frame)) return retained_step(ctx);
     ir_context *ir = &ctx->ir;
-    if (retained_step && ir->max_steps == 1 && ctx->sparse_policy == SPARSE_ADAPTIVE &&
+    if (retained_step && legacy_frame(ir->simulation_frame) && ir->max_steps == 1 && ctx->sparse_policy == SPARSE_ADAPTIVE &&
         ctx->sparse_state != 2 && ctx->sparse_samples < 2) {
         /* Interactive players usually request one tick. The retained entry
          * already validates it and owns planning, seeds and dense sampling. */
@@ -911,10 +936,10 @@ EXPORT int32_t dls_scalar_step(scalar_context *ctx)
         }
         return complete;
     }
-    if (ir->max_steps < 1 || ir->max_steps > 99 || ir->simulation_frame < 0 ||
+    if (ir->max_steps < 1 || ir->max_steps > 99 ||
         (ctx->buzzer_notes && ir->max_steps != 1) ||
-        ir->simulation_frame % 100 == 0 || ir->max_steps > 100 - ir->simulation_frame % 100 ||
-        ir->simulation_frame > INT32_MAX - ir->max_steps ||
+        ir->simulation_frame % 100 == 0 || ir->max_steps > ordinary_span(ir->simulation_frame) ||
+        !valid_span(ir->simulation_frame, ir->max_steps) ||
         ctx->chip_count < 1 || ctx->edge_count < 0 || ctx->schedule_count < 0 ||
         ctx->schedule_count > (int64_t)ctx->chip_count * 2)
         return 0;
@@ -923,7 +948,7 @@ EXPORT int32_t dls_scalar_step(scalar_context *ctx)
     int lazy_ready = ctx->ready_plan >= READY_REPLAY;
     for (int32_t step = 0; step < ir->max_steps; step++) {
         ir->pcg_state = ctx->frame_seeds[step];
-        ir->simulation_frame++;
+        advance_frame(ir);
         if (!replay_dense_frame(ctx, lazy_ready)) return -1;
         ir->steps_done++;
         ir->real_steps++;
@@ -943,7 +968,7 @@ OFFSET(scalar_command, keyboard_mask, 32);
 
 EXPORT uint32_t dls_scalar_session_contract(void)
 {
-    return (1u << 16) | (uint32_t)sizeof(scalar_command);
+    return (2u << 16) | (uint32_t)sizeof(scalar_command);
 }
 
 EXPORT void dls_scalar_materialize_session(scalar_context *ctx)
@@ -954,9 +979,9 @@ EXPORT void dls_scalar_materialize_session(scalar_context *ctx)
 EXPORT int32_t dls_scalar_run_session(scalar_context *ctx, const scalar_command *command)
 {
     int32_t requested = command->steps, frame = command->frame;
-    if (requested < 1 || requested > 99 || frame < 0 || frame > INT32_MAX - requested ||
+    if (requested < 1 || requested > 99 || !valid_span(frame, requested) ||
         (command->reorder_all && requested != 1)) return 0;
-    int32_t ordinary_limit = frame % 100 ? 100 - frame % 100 : 1;
+    int32_t ordinary_limit = ordinary_span(frame);
     if (requested > ordinary_limit && (command->reorder_all || command->eager || ctx->buzzer_notes ||
                                       ctx->ready_plan != READY_FIXED_ORDER || !ctx->ready_current)) return 0;
 
@@ -977,7 +1002,7 @@ EXPORT int32_t dls_scalar_run_session(scalar_context *ctx, const scalar_command 
         int32_t phase = ir->simulation_frame % 100;
         int reorder = ctx->reorder_all || phase == 0;
         int32_t remaining = requested - completed;
-        int32_t limit = reorder ? 1 : 100 - phase;
+        int32_t limit = reorder ? 1 : ordinary_span(ir->simulation_frame);
         ir->max_steps = remaining < limit ? remaining : limit;
         ir->steps_done = ir->real_steps = 0;
         ctx->frame_seeds = seeds + completed;
