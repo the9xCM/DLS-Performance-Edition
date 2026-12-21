@@ -71,11 +71,7 @@ static inline int evaluate(scalar_context *ctx, int32_t chip, int watch_groups)
             ir->steps_per_clock_transition != 0 && ((ir->simulation_frame / ir->steps_per_clock_transition) & 1) == 0, watch_groups);
         break;
     case KEY: {
-        uint16_t key = (uint16_t)ir->memory_arena[ctx->memory[chip].start];
-        int bit = key >= 'A' && key <= 'Z' ? key - 'A' :
-            key >= '0' && key <= '9' ? key - '0' + 26 : -1;
-        emit_slot(ctx, gate.out0, bit >= 0 &&
-            (((uint64_t)__atomic_load_n(ctx->keyboard_mask, __ATOMIC_SEQ_CST) >> bit) & 1u), watch_groups);
+        emit_slot(ctx, gate.out0, sample_key(ctx, chip), watch_groups);
         break;
     }
     case PULSE: {

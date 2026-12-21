@@ -222,6 +222,16 @@ static inline void invalidate_sparse_slot(scalar_context *ctx, int32_t slot)
     }
 }
 
+static inline uint32_t sample_key(scalar_context *ctx, int32_t chip)
+{
+    ir_context *ir = &ctx->ir;
+        uint16_t key = (uint16_t)ir->memory_arena[ctx->memory[chip].start];
+        int bit = key >= 'A' && key <= 'Z' ? key - 'A' :
+            key >= '0' && key <= '9' ? key - '0' + 26 : -1;
+        return bit >= 0 &&
+            (((uint64_t)__atomic_load_n(ctx->keyboard_mask, __ATOMIC_SEQ_CST) >> bit) & 1u);
+}
+
 #define INVALIDATE_SLOT(ctx, slot) ((ctx)->group_dirty |= (ctx)->group_watch[slot])
 #include "dls_scalar_effects.inc"
 #undef INVALIDATE_SLOT
@@ -793,6 +803,19 @@ static void plan_sparse(scalar_context *ctx, size_t word_count)
     ctx->watch_offsets[slots] = output;
 }
 
+/* Required operations have no watch entries. While armed, a clear
+ * dirty bit on a required operation encodes a proved KEY fanout.
+ * First replay after planning, dense execution or faults arms all bits. */
+static int stable_key(const scalar_context *ctx, scalar_operation op)
+{
+    if (op.kind != BUILTIN) return 0;
+    const gate_hot *gate = &ctx->ir.gates[ctx->gate_by_chip[op.chip]];
+    if (gate->op != KEY || ctx->ready_counts[gate->out0] != 0) return 0;
+    for (int32_t e = op.start; e < op.start + op.count; e++)
+        if (ctx->replay_sources[e] != ~gate->out0 || has_non_delivery_writer(ctx, ctx->ir.aux_slots[e])) return 0;
+    return 1;
+}
+
 static int replay_sparse_frame(scalar_context *ctx)
 {
     ir_context *ir = &ctx->ir;
@@ -822,8 +845,19 @@ static int replay_sparse_frame(scalar_context *ctx)
             /* Writes to operations at or before this index remain armed for
              * next tick. Later writes are visible on the next selection. */
             rest = ~(bit | (bit - 1));
-            *dirty &= ~bit;
             scalar_operation op = ctx->schedule[index];
+            if (!(*dirty & bit)) {
+                int32_t out = ir->gates[ctx->gate_by_chip[op.chip]].out0;
+                uint32_t value = sample_key(ctx, op.chip);
+                ir->gate_evaluations++;
+                if (value != ir->slots[out]) {
+                    emit_sparse_slot(ctx, out, value, 1);
+                    propagate_sparse(ctx, op.start, op.count, 0, 1);
+                }
+                visited++;
+                continue;
+            }
+            if (!(required & bit) || (!previously_armed && stable_key(ctx, op))) *dirty &= ~bit;
             if (op.kind < 0) {
                 replay_sparse_nand(ctx, op, &ctx->schedule[index].kind, 1);
             } else {
