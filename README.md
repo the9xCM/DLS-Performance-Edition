@@ -1,62 +1,365 @@
 # DLS Performance Edition
 
-A performance-focused fork of [Digital Logic Sim](https://github.com/SebLague/Digital-Logic-Sim) by Sebastian Lague. DLS Performance Edition (DLS-PE) retains the original editor and targets faster, more consistent simulation through an optimized native execution engine.
+A performance-focused fork of [Digital Logic Sim](https://github.com/SebLague/Digital-Logic-Sim) by Sebastian Lague.
 
-## Design philosophy
+DLS Performance Edition (DLS-PE) retains the original editor and improves simulation performance through an optimized native execution engine.
+
+**Latest release: [v1.1.0 — Beyond 2³¹](https://github.com/the9xCM/DLS-Performance-Edition/releases/tag/v1.1.0)**
+
+## Design Philosophy
 
 **Floor first. Ceiling second.**
 
-Optimize the simulator, not the circuit. Performance improvements must preserve stock simulation behavior, including ordered signal propagation, feedback, memory operations and pending events. Candidates are evaluated across multiple workloads rather than selected solely for peak throughput.
+Optimize the simulator, not the circuit.
+
+Performance improvements must preserve stock simulation behavior, including ordered signal propagation, feedback, memory operations, clock transitions and pending events.
+
+We evaluate optimizations across multiple workloads rather than selecting them solely for peak throughput.
+
+A slow and stable program always beats a fast yet faulty program.
 
 ## Performance
 
-Final native replay optimization checkpoint: [`9137051`](https://github.com/the9xCM/DLS-Performance-Edition/commit/913705136ff9a66b2d57af1af73813fc4c67917a).
+DLS-PE has reached over 300,000 simulation ticks per second during active computation and over one million ticks per second under certain idle conditions.
 
-Measured on an AMD Ryzen 5 5600 (Zen 3, 6 cores / 12 threads), Windows x64, using Release builds. Unity measurements use the Windows player built with Unity 6000.0.46f1. The control is the preceding qualified DLS-PE checkpoint, not stock DLS.
+Performance depends on circuit topology, complexity, activity and host hardware.
 
-| Workload | Environment | Control median TPS | Final median TPS | Paired 100 ms floor change |
-| --- | --- | ---: | ---: | ---: |
+### Recorded Performance Milestones
+
+| Execution condition | Recorded throughput |
+|---|---:|
+| Active computation in Unity | 326,032 TPS |
+| Active headless computation | 437,387 TPS |
+| Idle memory-heavy circuit | 1,083,182 TPS |
+| Active ZHT93 Pong computer | 283,121 TPS |
+
+TPS denotes simulation ticks per second, also referred to as simulation steps per second (SPS). It does not represent the clock frequency or instruction throughput of a simulated processor.
+
+Headless, active and idle results are reported separately because their execution costs differ.
+
+### Latest Optimization Results
+
+The latest optimization campaign focused on hierarchical circuit execution and reducing redundant evaluation in memory-heavy circuits.
+
+We ran these benchmarks using digital computers built entirely inside DLS, including processors running computational workloads and circuits containing large memory banks.
+
+| Workload | Previous Build | Optimized Build | Improvement |
+|---|---:|---:|---:|
+| Active computation (Unity) | 149,582 TPS | 326,032 TPS | +118.0% |
+| Active computation (Headless) | 174,879 TPS | 437,387 TPS | +150.1% |
+| Idle memory-heavy circuit | 246,750 TPS | 1,083,182 TPS | +339.0% |
+| Memory programming | 227 words/s | 814 words/s | +258.6% |
+| Scalar processor transports | 8,650/s | 18,237/s | +110.8% |
+| Parallel processor transports | 13,267/s | 26,227/s | +97.7% |
+| ZHT93 active | 272,050 TPS | 283,121 TPS | +4.1% |
+
+The control is the preceding qualified DLS-PE build, not vanilla DLS or the original public v1.0.0 release.
+
+### Relative Performance
+
+Previous build = 1.00x.
+
+```text
+Active computation (Unity)
+Before  █████                     1.00x
+After   ███████████               2.18x
+
+Active computation (Headless)
+Before  █████                     1.00x
+After   ████████████▌             2.50x
+
+Idle memory-heavy circuit
+Before  █████                     1.00x
+After   ██████████████████████    4.39x
+
+Memory programming
+Before  █████                     1.00x
+After   ██████████████████        3.59x
+
+Scalar processor transports
+Before  █████                     1.00x
+After   ██████████▌               2.11x
+
+Parallel processor transports
+Before  █████                     1.00x
+After   ██████████                1.98x
+
+ZHT93 active
+Before  █████                     1.00x
+After   █████▏                    1.04x
+```
+
+Memory-heavy circuits benefited the most from these changes. ZHT93 saw a smaller improvement, as the preceding backend was already handling much of its execution efficiently.
+
+### Final v1.1.0 Stabilization
+
+The preceding results were recorded before the signed 32-bit counter fix.
+
+We ran another set of matched benchmarks after fixing the counter issue to measure its impact on ordinary simulation performance.
+
+| Workload | Median Throughput Change |
+|---|---:|
+| Active computational fluid simulation | -1.90% |
+| Active computational thermal simulation | +1.08% |
+| Idle memory-heavy circuit | -2.92% |
+| ZHT93 headless | +0.72% |
+
+```text
+                         Slower │ Faster
+                                │
+Fluid simulation            ████│        -1.90%
+Thermal simulation              │██      +1.08%
+Idle memory-heavy circuit ██████│        -2.92%
+ZHT93 headless                  │█▌      +0.72%
+                                │
+                               0%
+```
+
+Some of these differences may come from normal benchmark variability. A small regression remains possible.
+
+The counter fix has largely preserved the preceding optimization gains. Recovering any lost throughput is a priority for the next development campaign.
+
+The earlier performance records should not be interpreted as exact final v1.1.0 measurements. A complete matched comparison between the original public v1.0.0 release and v1.1.0 has not yet been published.
+
+## Performance Evolution
+
+DLS-PE has gone through several generations of simulation backend development.
+
+```text
+Original simulation engine
+          |
+          v
+Native scalar execution
+          |
+          v
+Readiness and metadata optimization
+          |
+          v
+Dirty-aware schedule traversal
+          |
+          v
+Adaptive execution
+          |
+          v
+Periodic native replay
+          |
+          v
+Schedule compression
+          |
+          v
+Native core consolidation
+          |
+          v
+Feedback-ring optimization
+          |
+          v
+Native replay kernel optimization
+          |
+          v
+Hierarchical activity-aware execution
+          |
+          v
+Signed-frame rollover stabilization
+```
+
+Early development focused on reducing the cost of individual simulation operations. Later campaigns increasingly focused on reducing the number of operations the simulator needed to execute.
+
+Schedule compression and hierarchical activity tracking have been particularly effective in circuits containing large numbers of repeated or inactive components.
+
+### Historical Native Replay Benchmarks
+
+Checkpoint: [`9137051`](https://github.com/the9xCM/DLS-Performance-Edition/commit/913705136ff9a66b2d57af1af73813fc4c67917a).
+
+Measured on an AMD Ryzen 5 5600 (Zen 3, 6 cores / 12 threads), Windows x64, using Release builds. Unity measurements use the Windows player built with Unity 6000.0.46f1.
+
+| Workload | Environment | Control Median TPS | Final Median TPS | Paired 100 ms Floor Change |
+|---|---|---:|---:|---:|
 | [ZHT93](https://itch.io/t/4920753/pong-8-bit-computer#post-13006409), active | Unity | 181,652 | 192,292 | +1.98% |
 | [ZHT93](https://itch.io/t/4920753/pong-8-bit-computer#post-13006409), stopped | Unity | 679,261 | 757,801 | +11.92% |
 | PrimeSieve768 | Unity | 164,298 | 171,228 | -1.31% |
 | Factorial69 | Unity | 162,072 | 165,685 | +6.57% |
 | MEM-256 | Headless | 284,670 | 396,431 | +39.18% |
 
-TPS denotes simulation ticks per second, not processor instructions per second. Stopped-clock and headless results are reported separately from active Unity workloads. Performance depends on circuit topology, activity and host hardware.
+These are historical measurements from the native replay optimization campaign.
 
-See [TEST_RESULTS.md](TEST_RESULTS.md) for methodology, full results, control comparisons and rejected experiments.
+See [TEST_RESULTS.md](TEST_RESULTS.md) for methodology, control comparisons, verification results and rejected experiments.
 
-## Simulation architecture
+## Simulation Architecture
 
-- Indexed intermediate representation with ordered signal arrivals and compiled schedules.
-- Native replay of ordinary simulation intervals.
-- Activity-aware schedule compression and adaptive execution paths.
-- Native ownership of simulation dispatch, schedule readiness and pending arrivals.
-- Specialized feedback handling and branchless ordered-arrival processing.
-- Managed and stock reference paths for differential verification.
+The original DLS frontend remains intact. Most performance work takes place in the simulation backend.
 
-The optimization work is organized around periodic replay, schedule compression, native core consolidation, feedback-ring floor stabilization and native replay kernel optimization.
+### Native Execution
 
-## Correctness and compatibility
+The backend moves eligible simulation work into an optimized native execution engine.
 
-The final native package passed the stock differential suite and Windows player qualification, including:
+- Indexed intermediate representation.
+- Compiled execution schedules.
+- Ordered signal arrivals.
+- Native simulation dispatch.
+- Native ownership of schedule readiness and pending arrivals.
+- Branchless ordered-arrival processing.
+- Specialized feedback handling.
 
-- 14,008 synthetic and 650 MainTest full-state snapshots per backend.
-- 11,610 feedback and mixed-activity snapshots across 54 cases.
-- 4,274 execution-mode transition comparisons.
-- Live editing, fault recovery, pending arrivals, PRNG and keyboard state checks.
-- Exact RGB buffer comparisons and programmed final-state comparisons.
-- Ordinary player rendering, pause, single-step, resume and clean shutdown.
+Moving simulation work into native code reduces execution overhead and provides greater control over memory layout, scheduling and low-level optimization.
 
-These results establish equivalence for the tested cases, not a formal proof for every possible circuit.
+### Activity-Aware Scheduling
+
+Large digital circuits often contain components that remain inactive for extended periods.
+
+Repeatedly traversing those components consumes CPU time even when their inputs and outputs have not changed.
+
+DLS-PE uses dirty-aware scheduling, schedule compression and adaptive execution paths to reduce this overhead while accounting for pending events and internal state changes.
+
+### Native Replay
+
+Eligible simulation intervals can execute through native replay paths.
+
+This reduces repeated dispatch and scheduling costs while preserving the execution ordering needed by feedback loops, clocked circuits and other stateful components.
+
+Managed and stock reference paths remain available for differential verification.
+
+### Hierarchical Activity-Aware Execution
+
+Profiling showed that the backend was re-checking hundreds of nested memory blocks even when their inputs hadn't changed.
+
+In one test circuit, the scheduler was repeatedly visiting 255 RAM components and 62 ROM components during otherwise inactive periods.
+
+Most of that work was redundant.
+
+The backend now tracks activity within eligible nested memory components and evaluates them when necessary.
+
+Input changes, internal state dependencies, clock transitions and directly editable memory are still handled according to vanilla DLS simulation rules.
+
+This optimization is general-purpose. It does not depend on recognizing specific user-created RAM chips, processors or programs by name.
+
+Additional improvements include linear-time editable exclusion planning and more efficient handling of inactive primitive signal paths.
+
+## Beyond 2³¹
+
+During extended simulation testing, performance suddenly dropped to approximately 1,500 TPS.
+
+Rendering continued normally. Native simulation execution had stopped progressing.
+
+The original session log showed that native execution stopped at exactly `2,147,483,647` simulation steps, the maximum value of a signed 32-bit integer.
+
+We reproduced the issue in a Windows Unity build and confirmed that the defect also existed in earlier DLS-PE versions.
+
+As the simulator became faster, reaching the counter limit became much more practical.
+
+| Sustained Throughput | Time to Reach the Counter Limit |
+|---:|---:|
+| 4,000 TPS | 6.21 days |
+| 60,000 TPS | 9.94 hours |
+| 150,000 TPS | 3.98 hours |
+| 300,000 TPS | 1.99 hours |
+| 500,000 TPS | 1.19 hours |
+| 1,000,000 TPS | 35.79 minutes |
+
+### The Fix
+
+Simply changing the counter to a larger integer could interfere with the original simulator's frame-dependent behavior.
+
+The backend now handles the signed frame transition while preserving the expected clock behavior and execution ordering.
+
+The changes cover native frame handling, ordered native replay and affected transient execution paths.
+
+There are no periodic simulator resets or watchdog workarounds.
+
+### Post-Rollover Performance
+
+```text
+Previous implementation
+▏                            1,370 TPS
+
+Corrected implementation
+█████████████████████████  220,745 TPS
+```
+
+| Metric | Result |
+|---|---:|
+| Previous post-rollover throughput | 1,370 TPS |
+| Corrected post-rollover throughput | 220,745 TPS |
+| Relative improvement | 161.1x |
+| Corrected 180-second active median | 277,294 TPS |
+| Lowest sustained interval during that run | 186,383 TPS |
+
+We ran these tests using a computational fluid simulation on a 32-bit processor built entirely within DLS.
+
+Stabilized source checkpoint: [`4d42a63`](https://github.com/the9xCM/DLS-Performance-Edition/commit/4d42a636f6d5b7660faa33cc3e052f2cd94b017c).
+
+## Correctness and Compatibility
+
+Performance changes are tested against stock simulation behavior and previously qualified implementations.
+
+The native replay campaign passed the following tests:
+
+| Test | Result |
+|---|---:|
+| Synthetic full-state snapshots per backend | 14,008 |
+| MainTest full-state snapshots per backend | 650 |
+| Feedback and mixed-activity snapshots | 11,610 |
+| Feedback and mixed-activity cases | 54 |
+| Execution-mode transition comparisons | 4,274 |
+
+Additional checks covered:
+
+- Live circuit editing.
+- Fault recovery.
+- Pending signal arrivals.
+- PRNG and keyboard state.
+- Exact RGB display buffer comparisons.
+- Programmed final-state comparisons.
+- Ordinary player rendering.
+- Pause, single-step and resume behavior.
+- Clean shutdown.
+
+### Signed-Frame Regression Testing
+
+The v1.1.0 stabilization campaign added further testing around the signed 32-bit simulation frame boundary.
+
+| Qualification Test | Result |
+|---|---:|
+| Per-step rollover comparisons | 22,680 passed |
+| Additional batch comparisons | 720 passed |
+| Memory-bank readbacks | 8,192 passed |
+| Full-depth Windows rollover test | Passed |
+| Final-state equivalence | Byte-identical |
+| Emergency diagnostic markers in consumer binaries | Zero |
+
+The full-depth Windows test completed all 2,147,483,647 measured simulation steps natively. Its final state matched both previous implementations byte for byte.
+
+The diagnostic and consumer builds are separate. Additional instrumentation used to investigate the slowdown was excluded from the production release.
+
+These results establish equivalence for the tested cases. They are not a formal proof of correctness for every possible circuit.
 
 ## Downloads
 
-See [GitHub Releases](https://github.com/the9xCM/DLS-Performance-Edition/releases) for published builds, when available. The original Digital Logic Sim builds are available on [itch.io](https://sebastian.itch.io/digital-logic-sim).
+### Windows x64
 
-## Building and testing
+Download the latest release:
 
-The standalone solution requires the .NET 10 SDK and .NET Standard 2.1 targeting pack. The native Windows x64 build uses MinGW64 GCC. The Unity project uses Unity 6000.0.46f1.
+**[DLS Performance Edition v1.1.0 — Beyond 2³¹](https://github.com/the9xCM/DLS-Performance-Edition/releases/tag/v1.1.0)**
+
+1. Download `Windows.zip` from the release assets.
+2. Extract the archive into a directory of your choice.
+3. Run `DigitalLogicSimulator.exe`.
+
+Keep the extracted application files together.
+
+Previous versions are available on the [GitHub Releases](https://github.com/the9xCM/DLS-Performance-Edition/releases) page.
+
+The original Digital Logic Sim builds are available on [itch.io](https://sebastian.itch.io/digital-logic-sim).
+
+## Building and Testing
+
+### Requirements
+
+- .NET 10 SDK.
+- .NET Standard 2.1 targeting pack.
+- MinGW64 GCC for the native Windows x64 build.
+- Unity 6000.0.46f1 for the Unity project.
+
+### Build
 
 From the repository root in PowerShell, build the native library and standalone solution:
 
@@ -64,11 +367,15 @@ From the repository root in PowerShell, build the native library and standalone 
 .\scripts\build_native.ps1; if ($LASTEXITCODE -eq 0) { dotnet build .\src\DlsPerformanceEdition.sln -c Release }
 ```
 
+### Native Test Suite
+
 Run the native-required test suite:
 
 ```powershell
 dotnet run --project .\src\Dls.Tests -c Release --no-build -- --require-native
 ```
+
+### Headless CLI
 
 Display the headless CLI options:
 
@@ -88,23 +395,76 @@ Run a native comparison benchmark:
 dotnet run --project .\src\Dls.Headless -c Release --no-build -- benchmark .\TestData\Projects\MainTest MEM-256 6000 21 switching compare-native
 ```
 
-The headless CLI reads projects without saving changes. Switching inputs use seeded changes every 64 frames; `dense` switches every frame. The native build script supports `-Zen3` for a CPU-guarded target variant. The default scalar build remains available for other Windows x64 CPUs. Set `DLS_IR_CACHE_DIRECTORY` to a disposable directory to measure persistent native routing artifacts; the default uses in-memory compilation.
+The headless CLI reads projects without saving changes.
 
-## Known limitations
+Switching inputs use seeded changes every 64 frames. The `dense` mode switches every frame.
 
-- Performance varies with workload; not every optimization improves every timing metric.
-- PrimeSieve768's final paired 100 ms floor declined by 1.31%, despite improved throughput, fifth percentile and absolute minimum.
-- Isolated feedback-ring timing troughs remain. A substantial standalone timing difference was reproduced with identical DLLs and attributed to host location, but its low-level cause remains unresolved.
-- The reported native player qualification is for Windows x64. Other platforms are not covered by these results.
+The native build script supports `-Zen3` for a CPU-guarded target variant. The default scalar build remains available for other Windows x64 CPUs.
 
-## Development documentation
+Set `DLS_IR_CACHE_DIRECTORY` to a disposable directory to measure persistent native routing artifacts. The default uses in-memory compilation.
+
+## Known Limitations
+
+- Performance varies with circuit topology, activity and host hardware. Not every optimization improves every timing metric.
+- The signed-frame correction may introduce a small ordinary-throughput regression in some workloads.
+- A natural, uninterrupted multi-hour rollover using an active computational workload through the completely unmodified consumer frontend remains unverified. The full-depth Windows test and targeted rollover comparisons have passed.
+- PrimeSieve768's historical native replay paired 100 ms floor declined by 1.31%, despite improved throughput, fifth percentile and absolute minimum.
+- Isolated feedback-ring timing troughs have been observed. A substantial standalone timing difference was reproduced with identical DLLs and attributed to host location, but its low-level cause remains unresolved.
+- The reported native player qualification covers Windows x64. Other platforms are not covered by these results.
+
+## Development Roadmap
+
+### Rollover Performance Recovery
+
+The next optimization campaign will start by comparing execution profiles before and after the signed-frame correction.
+
+If the additional frame handling introduces measurable hot-path overhead, we will investigate whether that work can be moved outside the execution loop or performed less frequently.
+
+The rollover fix stays.
+
+### Memory Access and Scheduling
+
+We will investigate how much execution time the host CPU spends accessing simulation state, traversing scheduling metadata and checking component dependencies.
+
+Depending on the profiling results, improvements to cache locality, data layout and hierarchical activity tracking may reduce the cost of each simulation step.
+
+### Parallel and Vectorized Execution
+
+Independent circuit operations may provide opportunities for SIMD and multicore execution.
+
+The first step is measuring how much independent work exists within real circuits and whether it is large enough to justify the additional scheduling and synchronization costs.
+
+Efficient single-threaded execution will remain important for smaller circuits and heavily dependent logic.
+
+### Silent Empty-Workspace Suspension
+
+A planned quality-of-life improvement will automatically suspend simulation ticks when the workspace contains nothing to simulate.
+
+Simulation will resume when components are added, provided the user has not manually paused it.
+
+This will operate independently of the existing manual pause system, without displaying the native pause banner.
+
+The goal is to reduce unnecessary CPU usage and power consumption while keeping the editor responsive.
+
+These are planned investigations and features. They are not part of the current v1.1.0 release.
+
+## Development Documentation
 
 - [ENGINEERING_STATE.md](ENGINEERING_STATE.md) — implementation history and engineering state.
 - [TEST_RESULTS.md](TEST_RESULTS.md) — verification, benchmarks and experiment results.
 - [TASK_QUEUE.md](TASK_QUEUE.md) — development tasks.
 - [AGENTS.md](AGENTS.md) — engineering and qualification requirements.
 
-Bug reports should include the affected project, reproduction steps, hardware and build version where possible.
+## Feedback and Contributions
+
+Bug reports, benchmark results, technical suggestions and contributions are welcome.
+
+- [GitHub Issues](https://github.com/the9xCM/DLS-Performance-Edition/issues)
+- [GitHub Discussions](https://github.com/the9xCM/DLS-Performance-Edition/discussions)
+
+When reporting a performance issue or simulation discrepancy, include the affected project, reproduction steps, hardware and DLS-PE version where possible.
+
+If reporting a benchmark, specify whether the circuit was actively computing, stopped or running headlessly.
 
 ## Credits
 
