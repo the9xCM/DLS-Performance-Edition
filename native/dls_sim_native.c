@@ -709,11 +709,18 @@ static void record_sparse_watch(scalar_context *ctx, int32_t slot, int32_t opera
 static void record_operation_watches(scalar_context *ctx, int32_t index, int fill)
 {
     scalar_operation op = ctx->schedule[index];
+    /* A sole-writer output is produced before this operation's own
+     * fanout. Its changes cannot require replay of that same operation.
+     * Preserve subscriptions for external writers and every other reader. */
+    const scalar_chip *owner = &ctx->chips[op.chip];
+    int builtin = is_builtin(op.kind);
     int32_t previous_source = -1;
     for (int32_t edge = op.start, end = op.start + op.count; edge < end; edge++) {
         int32_t source = ctx->route_sources[edge];
         int32_t target = ctx->ir.aux_slots[edge];
-        if (source != previous_source) record_sparse_watch(ctx, source, index, fill);
+        if (source != previous_source && !(builtin && source >= owner->out_slot &&
+            source - owner->out_slot < owner->out_slots && ctx->ready_counts[source] == 0))
+            record_sparse_watch(ctx, source, index, fill);
         previous_source = source;
         /* This delivery already establishes equality when it is the sole
          * writer. Readers subscribe separately to this destination. */
@@ -724,7 +731,7 @@ static void record_operation_watches(scalar_context *ctx, int32_t index, int fil
         for (int32_t i = chip->in_slot; i < chip->in_slot + chip->in_slots; i++)
             record_sparse_watch(ctx, i, index, fill);
         for (int32_t i = chip->out_slot; i < chip->out_slot + chip->out_slots; i++)
-            record_sparse_watch(ctx, i, index, fill);
+            if (ctx->ready_counts[i] != 0) record_sparse_watch(ctx, i, index, fill);
     }
 }
 
