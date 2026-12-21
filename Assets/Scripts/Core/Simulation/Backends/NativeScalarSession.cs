@@ -27,6 +27,29 @@ namespace DLS.Core.Simulation.Backends
 		[DllImport("dls_sim_native", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
 		static extern unsafe void dls_scalar_materialize_session(NativeBatch* batch);
 
+		// Keep the qualified general evaluator for layouts where there is no
+		// keyboard sampling to amortize the extra sparse selection work.
+		[DllImport("dls_sim_keyed", EntryPoint = "dls_scalar_contract", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+		static extern uint KeyedContract();
+
+		[DllImport("dls_sim_keyed", EntryPoint = "dls_scalar_session_contract", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+		static extern uint KeyedSessionContract();
+
+		[DllImport("dls_sim_keyed", EntryPoint = "dls_scalar_run_session", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+		static extern unsafe int RunKeyedSession(NativeBatch* batch, NativeCommand* command);
+
+		static bool ProbeKeyedEvaluator()
+		{
+			try
+			{
+				return KeyedContract() == ((uint)IrNativeAbi.Revision << 24 | (uint)NativeScalarAbiRevision << 16 | 600u)
+					&& KeyedSessionContract() == (2u << 16 | 40u);
+			}
+			catch (DllNotFoundException) { return false; }
+			catch (EntryPointNotFoundException) { return false; }
+			catch (BadImageFormatException) { return false; }
+		}
+
 		static unsafe bool ProbeSessionCommands()
 		{
 			try
@@ -44,6 +67,8 @@ namespace DLS.Core.Simulation.Backends
 		sealed unsafe class NativeContextLease : SafeHandle
 		{
 			readonly List<GCHandle> pins = new List<GCHandle>(28);
+
+			internal bool UseKeyedEvaluator;
 
 			internal NativeContextLease() : base(IntPtr.Zero, true)
 			{
@@ -110,6 +135,15 @@ namespace DLS.Core.Simulation.Backends
 					ScheduleRequired = (ulong*)lease.Pin(nativeScheduleRequired),
 					SparsePolicy = nativeSparsePolicy, SparseLastGates = -1
 				};
+				if (nativeWatchOffsets != null && supportsSignedFrames)
+				{
+					foreach (var gate in ir.Gates)
+					{
+						if (gate.Op != (byte)IrOpKind.Key) continue;
+						lease.UseKeyedEvaluator = ProbeKeyedEvaluator();
+						break;
+					}
+				}
 				nativeContext = lease;
 				useSessionCommands = supportsSessionCommands && Environment.GetEnvironmentVariable("DLS_DEV_NATIVE_SESSION") != "0";
 			}
@@ -151,7 +185,7 @@ namespace DLS.Core.Simulation.Backends
 						ReorderAll = State.NeedsOrderPass ? 1 : 0, Eager = unchecked((int)State.TotalSteps) != State.SimulationFrame ? 1 : 0,
 						KeyboardMask = keyboardMask
 					};
-					result = dls_scalar_run_session(pointer, &command);
+					result = lease.UseKeyedEvaluator ? RunKeyedSession(pointer, &command) : dls_scalar_run_session(pointer, &command);
 				}
 				else result = RunBoundLegacy(pointer, keyboardMask, steps, reorder);
 			}

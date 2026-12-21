@@ -16,5 +16,8 @@
     <None Include="../../build/native/dls_sim_native.dll"
           Condition="Exists('../../build/native/dls_sim_native.dll')"
           Link="dls_sim_native.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="../../build/native/dls_sim_keyed.dll"
+          Condition="Exists('../../build/native/dls_sim_keyed.dll')"
+          Link="dls_sim_keyed.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
