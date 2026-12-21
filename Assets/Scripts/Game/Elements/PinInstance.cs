@@ -17,7 +17,28 @@ namespace DLS.Game
 		// Pin may be attached to a chip or a devPin as its parent
 		public readonly IMoveable parent;
 		public uint State; // sim state
-		public uint PlayerInputState; // dev input pins only
+		// Unity publishes writes to a single simulation consumer. Coalesce
+		// changes only between samples. Layout changes force their own refresh.
+		static int pendingPlayerInputs;
+		uint playerInputState;
+		public uint PlayerInputState
+		{
+			get => playerInputState;
+			set
+			{
+				playerInputState = value;
+				System.Threading.Volatile.Write(ref pendingPlayerInputs, 1);
+			}
+		}
+
+		internal static bool ConsumePlayerInputChanges()
+		{
+			if (System.Threading.Volatile.Read(ref pendingPlayerInputs) == 0) return false;
+			// Clear before reading pins. A concurrent update can cause a
+			// redundant scan, but cannot be lost behind a completed scan.
+			System.Threading.Interlocked.Exchange(ref pendingPlayerInputs, 0);
+			return true;
+		}
 		public PinColour Colour;
 		bool faceRight;
 		public float LocalPosY;

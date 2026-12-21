@@ -357,14 +357,17 @@ namespace DLS.Simulation
 						if (_lastInputValues.Length < inputPins.Length)
 							_lastInputValues = new uint[inputPins.Length];
 					}
-					for (int i = 0; i < inputPins.Length; i++)
+					if (refresh || PinInstance.ConsumePlayerInputChanges())
 					{
-						var pin = inputPins[i].Pin;
-						uint value = pin.PlayerInputState;
-						pin.State = value;
-						if (!refresh && _lastInputValues[i] == value) continue;
-						_instance.SetRootInputByPinId(pin.Address.PinOwnerID, value);
-						_lastInputValues[i] = value;
+						for (int i = 0; i < inputPins.Length; i++)
+						{
+							var pin = inputPins[i].Pin;
+							uint value = pin.PlayerInputState;
+							pin.State = value;
+							if (!refresh && _lastInputValues[i] == value) continue;
+							_instance.SetRootInputByPinId(pin.Address.PinOwnerID, value);
+							_lastInputValues[i] = value;
+						}
 					}
 				}
 				else

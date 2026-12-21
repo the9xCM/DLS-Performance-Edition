@@ -119,7 +119,9 @@ namespace DLS.Game
 
 		public void ToggleState(int bitIndex)
 		{
-			PinState.Toggle(ref Pin.PlayerInputState, bitIndex);
+			uint current = Pin.PlayerInputState;
+			PinState.Toggle(ref current, bitIndex);
+			Pin.PlayerInputState = current;
 		}
 
 		public bool PointIsInInteractionBounds(Vector2 point) => PointIsInHandleBounds(point) || PointIsInStateIndicatorBounds(point);
