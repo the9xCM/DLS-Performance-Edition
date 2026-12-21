@@ -1,5 +1,7 @@
 # Reproduction and transfer
 
+For the public release, use the v1.2.0 source tag and the build instructions in the [README](../README.md). The following procedures refer to the separate engineering archives. Internal fixtures and traces are private.
+
 Use Windows x64 and fresh short folders. Verify the outer SHA-256 list before extraction. The archive with the 94-file Windows manifest is the only player. The evidence and internal kit are private engineering materials, including copied workload data, historical diagnostics and original workspace paths. Do not attach them to a public release. The Git bundle preserves upstream history. Keep the v1.1.0 installation as a separate rollback. Never mix individual native plugins across versions.
 
 ## Build

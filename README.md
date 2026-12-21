@@ -4,13 +4,7 @@ A performance-focused fork of [Digital Logic Sim](https://github.com/SebLague/Di
 
 DLS Performance Edition (DLS-PE) retains the original editor and improves simulation performance through an optimized native execution engine.
 
-**Latest release: [v1.1.0 — Beyond 2³¹](https://github.com/the9xCM/DLS-Performance-Edition/releases/tag/v1.1.0)**
-
-## Performance Renaissance candidate
-
-Matched rendered trials measured 372,589 active ThermalFlow TPS (+27.6%) and 338,655 Hydro32 TPS (+27.9%) using a keyboard driver. The clean player suspends empty workspaces silently. Four accelerated desktop Pong crossings passed. The earlier natural endurance run was interrupted.
-
-See [release notes](Renaissance/RELEASE_NOTES.md), [benchmarks and limitations](Renaissance/RESULTS.md) and [engineering handoff](Renaissance/HANDOFF.md). The published v1.1.0 release remains available for rollback.
+**Latest release: [v1.2.0 — Performance Renaissance](https://github.com/the9xCM/DLS-Performance-Edition/releases/tag/v1.2.0)**
 
 ## Design Philosophy
 
@@ -30,7 +24,37 @@ DLS-PE has reached over 300,000 simulation ticks per second during active comput
 
 Performance depends on circuit topology, complexity, activity and host hardware.
 
-### Recorded Performance Milestones
+### v1.2.0 — Performance Renaissance
+
+ThermalFlow and Hydro32 run on TTA32-SC, a 32-bit processor built inside DLS. ThermalFlow simulates heat transfer. Hydro32 computes fluid flow around an airfoil and draws the result on a simulated RGB display.
+
+| Workload | v1.1.0 | v1.2.0 | Improvement |
+|---|---:|---:|---:|
+| ThermalFlow, active Unity | 291,974 TPS | 372,589 TPS | +27.6% |
+| Hydro32, active Unity | 264,771 TPS | 338,655 TPS | +27.9% |
+| ThermalFlow, headless | 448,334 TPS | 536,805 TPS | +19.7% |
+| Memory programming | 842 words/s | 1,065 words/s | +26.4% |
+| Scalar processor transports | 17,706/s | 21,515/s | +21.5% |
+| Parallel processor transports | 25,749/s | 30,375/s | +18.0% |
+
+We ran the rendered comparisons on Windows x64 with a Ryzen 5 5600 and RTX 3060 at 1280 × 720, with VSync off. Separate benchmark builds supplied the same keyboard sequence to each version. Each version ran twice, with the order reversed for the second pair. The active measurement lasted 18 seconds for ThermalFlow and 44 seconds for Hydro32.
+
+The processor also completed more work. ThermalFlow went from 15,585 to 19,895 retired packets per second and Hydro32 from 14,710 to 18,815. The 400,000 active Unity TPS milestone remains unreached.
+
+In the longer MEM-256 test, the first percentile was 401,020 TPS against 378,334 and 398,556 TPS in two runs of the same control build. Isolated low intervals remain unexplained.
+
+| Lowest one-second interval | v1.1.0 | v1.2.0 |
+|---|---:|---:|
+| ThermalFlow, active Unity | 274,614 TPS | 350,794 TPS |
+| Hydro32, active Unity | 248,875 TPS | 306,198 TPS |
+
+Hydro32's lowest 100 ms interval improved from 228,982 to 247,621 TPS across the final paired runs. Short intervals still vary considerably.
+
+See the [full benchmark report](Renaissance/RESULTS.md), [performance floor investigation](Renaissance/FLOORS.md) and [release notes](Renaissance/RELEASE_NOTES.md).
+
+### Historical Performance Milestones
+
+The following measurements predate the v1.1.0 stabilization. They use different controls from the v1.2.0 comparisons above.
 
 | Execution condition | Recorded throughput |
 |---|---:|
@@ -43,9 +67,9 @@ TPS denotes simulation ticks per second, also referred to as simulation steps pe
 
 Headless, active and idle results are reported separately because their execution costs differ.
 
-### Latest Optimization Results
+### Historical Hierarchical Execution Results
 
-The latest optimization campaign focused on hierarchical circuit execution and reducing redundant evaluation in memory-heavy circuits.
+That campaign focused on hierarchical circuit execution and reducing redundant evaluation in memory-heavy circuits.
 
 We ran these benchmarks using digital computers built entirely inside DLS, including processors running computational workloads and circuits containing large memory banks.
 
@@ -123,7 +147,7 @@ ZHT93 headless                  │█▌      +0.72%
 
 Some of these differences may come from normal benchmark variability. A small regression remains possible.
 
-The counter fix has largely preserved the preceding optimization gains. Recovering any lost throughput is a priority for the next development campaign.
+The counter fix has largely preserved the preceding optimization gains. The subsequent v1.2.0 comparison used fresh v1.1.0 measurements.
 
 The earlier performance records should not be interpreted as exact final v1.1.0 measurements. A complete matched comparison between the original public v1.0.0 release and v1.1.0 has not yet been published.
 
@@ -166,6 +190,9 @@ Hierarchical activity-aware execution
           |
           v
 Signed-frame rollover stabilization
+          |
+          v
+Layout-based evaluator selection
 ```
 
 Early development focused on reducing the cost of individual simulation operations. Later campaigns increasingly focused on reducing the number of operations the simulator needed to execute.
@@ -193,6 +220,20 @@ See [TEST_RESULTS.md](TEST_RESULTS.md) for methodology, control comparisons, ver
 ## Simulation Architecture
 
 The original DLS frontend remains intact. Most performance work takes place in the simulation backend.
+
+### Evaluator Selection
+
+The simulator keeps the v1.1.0 native evaluator for general use. When compiling an eligible circuit with keyboard components and an ordered worklist, it can select a separate optimized evaluator. Each key still samples live input in circuit order. If the value is unchanged and no other writer can affect its destinations, the simulator can avoid sending the same signal again.
+
+An earlier implementation applied the changes to every circuit. Sustained performance on the MEM-256 memory circuit fell by about 19%, so we rejected it. The final build uses the original evaluator for MEM-256.
+
+[Engineering notes](Renaissance/ENGINEERING.md) cover the scheduling rules and fallback paths.
+
+### Silent Empty-Workspace Suspension
+
+An empty workspace now suspends simulation ticks without displaying the pause banner. Adding the first component resumes simulation unless you paused it manually. Removing the last component suspends it again.
+
+The clean Windows player rendered 21,226 frames in seven seconds on an empty workspace and executed zero simulation ticks. Process CPU usage fell from 3.13 to 2.01 core equivalents with rendering uncapped.
 
 ### Native Execution
 
@@ -338,13 +379,21 @@ The diagnostic and consumer builds are separate. Additional instrumentation used
 
 These results establish equivalence for the tested cases. They are not a formal proof of correctness for every possible circuit.
 
+### v1.2.0 Desktop Rollover Tests
+
+The natural Hydro32 endurance test was interrupted. We replaced it with accelerated desktop rollover qualification using the ZHT93 Pong computer.
+
+Four rendered Windows runs crossed the signed 32-bit frame boundary. The diagnostic builds initialized both counters before compilation at two clock-aligned starting points. Both evaluator pairs matched at 14 checkpoints each, including the ticks immediately before, at and after rollover. The display and paddle controls continued to respond. The slowest measured 32,768-step block ran at 131,465 SPS. The historical slowdown to roughly 1,500 SPS did not recur.
+
+The clean player excludes the campaign's input driver, counter initialization and diagnostic traces.
+
 ## Downloads
 
 ### Windows x64
 
 Download the latest release:
 
-**[DLS Performance Edition v1.1.0 — Beyond 2³¹](https://github.com/the9xCM/DLS-Performance-Edition/releases/tag/v1.1.0)**
+**[DLS Performance Edition v1.2.0 — Performance Renaissance](https://github.com/the9xCM/DLS-Performance-Edition/releases/tag/v1.2.0)**
 
 1. Download `Windows.zip` from the release assets.
 2. Extract the archive into a directory of your choice.
@@ -420,14 +469,6 @@ Set `DLS_IR_CACHE_DIRECTORY` to a disposable directory to measure persistent nat
 
 ## Development Roadmap
 
-### Rollover Performance Recovery
-
-The next optimization campaign will start by comparing execution profiles before and after the signed-frame correction.
-
-If the additional frame handling introduces measurable hot-path overhead, we will investigate whether that work can be moved outside the execution loop or performed less frequently.
-
-The rollover fix stays.
-
 ### Memory Access and Scheduling
 
 We will investigate how much execution time the host CPU spends accessing simulation state, traversing scheduling metadata and checking component dependencies.
@@ -441,18 +482,6 @@ Independent circuit operations may provide opportunities for SIMD and multicore 
 The first step is measuring how much independent work exists within real circuits and whether it is large enough to justify the additional scheduling and synchronization costs.
 
 Efficient single-threaded execution will remain important for smaller circuits and heavily dependent logic.
-
-### Silent Empty-Workspace Suspension
-
-A planned quality-of-life improvement will automatically suspend simulation ticks when the workspace contains nothing to simulate.
-
-Simulation will resume when components are added, provided the user has not manually paused it.
-
-This will operate independently of the existing manual pause system, without displaying the native pause banner.
-
-The goal is to reduce unnecessary CPU usage and power consumption while keeping the editor responsive.
-
-These are planned investigations and features. They are not part of the current v1.1.0 release.
 
 ## Development Documentation
 
