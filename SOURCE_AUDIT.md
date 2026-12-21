@@ -1,3 +1,7 @@
+# Performance Renaissance update
+
+See the [current campaign record](Renaissance/ENGINEERING.md) for the candidate following v1.1.0. Earlier records below are historical.
+
 # SOURCE_AUDIT.md — Repository & Architecture Audit
 
 Audit conducted against exact pinned upstream revision `7aeb66ddff44f916ff7fafb043ab4476ef4409fe` (`SebLague/Digital-Logic-Sim` 2.1.6) and reference fork `9f9caa2` (`lucasBertola/Digital-Logic-Sim`).

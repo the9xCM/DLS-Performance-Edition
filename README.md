@@ -6,6 +6,12 @@ DLS Performance Edition (DLS-PE) retains the original editor and improves simula
 
 **Latest release: [v1.1.0 — Beyond 2³¹](https://github.com/the9xCM/DLS-Performance-Edition/releases/tag/v1.1.0)**
 
+## Performance Renaissance candidate
+
+Matched rendered trials measured 372,589 active ThermalFlow TPS (+27.6%) and 338,655 Hydro32 TPS (+27.9%) using a keyboard driver. The clean player suspends empty workspaces silently. Four accelerated desktop Pong crossings passed. The earlier natural endurance run was interrupted.
+
+See [release notes](Renaissance/RELEASE_NOTES.md), [benchmarks and limitations](Renaissance/RESULTS.md) and [engineering handoff](Renaissance/HANDOFF.md). The published v1.1.0 release remains available for rollback.
+
 ## Design Philosophy
 
 **Floor first. Ceiling second.**

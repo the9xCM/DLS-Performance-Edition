@@ -54,3 +54,25 @@ Run 10 overlapped a Unity build and run 12 was close to the lifecycle check. Exc
 The explicit SIMD test screened four-word zero detection on the new union of dirty and required bits. This differs from previous whole-file auto-vectorization. The paired scalar controls measured 567k and 572k active ThermalFlow, SSE2 573k and 580k, AVX2 587k and 585k. ZHT93 stayed near 295–298k. These tests used the rejected universal layout. No SIMD variant completed broader floor qualification, and the limited additional gain does not justify a separate ISA-dependent deployment. No new ISA requirement ships.
 
 A two-thread acquire/release ping-pong microbenchmark measured 31–45 ns with adjacent counters and 31–51 ns with separate lines. That is an optimistic synchronization cost alone. Ten serialized handoffs would already cost roughly 0.3–0.5 microseconds of a two-microsecond active tick. Sparse operations interleave ordered deliveries, first-fault memory access, sampled input and possible random draws. The measured visit counts and this budget did not justify a parallel implementation or speculative reordering. No partitioned simulator, exhaustive cache-counter profile, hardware energy reading or production JIT was produced. The experiment does not prove that parallelism can never help.
+
+## Frontend input publication
+
+The cached path still visited every root dev pin on every step, even when no player input had changed. Publish a pending bit after writing PlayerInputState. The simulation thread checks it once per sample. When set, exchange it to zero before reading the array. A write racing the scan is either covered by that scan or sets the bit again for the next one. Repeated writes between samples retain the last value. A changed array, rebind or modification still forces a complete refresh. The disabled-cache path still reads every pin. Keyboard-mask sampling in the ordered evaluator is separate. The protocol assumes one active Unity bridge with a single simulation consumer. A future multi-project host should scope the notification per instance. In-tree code uses a property now, so a separately compiled plugin referencing the former field would require recompilation.
+
+With the existing two-DLL layout, runs 90–93 increased mean rendered active ThermalFlow from 352,716 to 375,091 TPS and Hydro32 from 321,891 to 337,159 TPS. The two Hydro32 one-second minima increased from 294,374 and 297,785 to 314,493 and 302,151. Each pair used the same program and hold/release stimulus. A subsequent trial skipped deadline reads at the maximum rate. Mean rates for input publication alone were 373,600 and 339,264 versus 375,860 and 344,200 with the pacing experiment. The worst ThermalFlow short interval declined from 324,227 to 317,306. Keep the original pacing.
+
+## Additional scheduling trials
+
+These active headless screens used a private training DLL, with two ThermalFlow samples per run and a separate ZHT93 check. All reproduced the application fingerprints. They are excluded from the release.
+
+| Experiment | ThermalFlow run means | ZHT93 100 ms floors | Outcome |
+|---|---|---|---|
+| Control 80 and 87 | 564,796 / 554,133 | 189,410 / 187,410 | Existing keyed implementation |
+| Local chain of unchanged required keys | 558,562 / 568,746 | 187,080 / 193,210 | No repeatable benefit |
+| Aligned eight-word SSE2 empty-block test | 560,116 / 573,100 | 190,170 / 187,410 | Mixed |
+| Both | 574,771 / 573,876 | 179,900 / 189,390 | Worse low interval |
+| Control 120 and 125 | 567,046 / 571,138 | 191,310 / 190,140 | Existing keyed implementation |
+| Keep mandatory bits in one mutable selection mask | 515,826 / 586,227 | 182,570 / 192,010 | Unstable |
+| Also store direct output slot in positive operation kind | 583,638 / 582,690 | 188,340 / 202,540 | Incompatible with retained dense handoff |
+
+The last two experimental evaluators change the private operation tag while armed. The inherited positive-frame dispatch can pass that schedule to another DLL on a density transition. It would see an unknown tag. Ordinary application hashes do not cover that risk. A future trial could use a separate plan with explicit lifetime and invalidation at the cost of another lookup. Do not install either experimental DLL. The release preserves the existing schedule format.

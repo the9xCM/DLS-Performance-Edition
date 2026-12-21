@@ -1,3 +1,7 @@
+# Performance Renaissance update
+
+See the [current campaign record](Renaissance/HANDOFF.md) for the candidate following v1.1.0. Earlier records below are historical.
+
 # Engineering task queue
 
 ## Completed foundation

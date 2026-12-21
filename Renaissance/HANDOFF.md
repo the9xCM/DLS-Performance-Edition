@@ -1,0 +1,9 @@
+# Performance Renaissance engineering handoff
+
+The isolated branch campaign/performance-renaissance descends from 8f05a17, preserving the upstream history and README updates. Runtime changes end at e42e37e. The subsequent documentation checkpoint is the branch head in Source.bundle. No tag, push or public release has been made.
+
+The clean 94-file player is installed under Documents/Codex/dls-campaign/Performance-Renaissance. The neighboring Emergency-Stabilization installation remains intact. The release candidate qualified against the revised accelerated criterion. The original long-duration test remains incomplete. See [results](RESULTS.md), [floor controls](FLOORS.md), [architecture and rejected work](ENGINEERING.md), [build and diagnostics](REPRODUCE.md) and [release notes](RELEASE_NOTES.md).
+
+Windows.zip and UnitySource.zip are the production assets. The bundle contains source history. Keep Internal.zip and Evidence.zip private because they include project fixtures, developer builds, local paths and working records. Verify Checksums.sha256 and both player manifests before use. An extracted internal smoke executed 65,536 native steps. Both native sources rebuilt separately. The default parallel solution build exited unsuccessfully without diagnostics. The serial Release build passed with zero warnings and errors. The experimental binaries never replace the shipped PGO files.
+
+Next work should profile full-density late Hydro32 phases with matched controls and a longer ZHT93 floor suite. Investigate a separate compiled slot cache only if its measured benefit justifies new ownership and invalidation rules. Never expose private operation tags to the retained dense evaluator. Retain the signed regression suite and the matched duplicate memory control. Recheck both native sources when changing ABI, invalidation or arithmetic. No public release until the maintainer elects to publish.

@@ -1,3 +1,7 @@
+# Performance Renaissance update
+
+See the [current campaign record](Renaissance/ENGINEERING.md) for the candidate following v1.1.0. Earlier records below are historical.
+
 # DESIGN_DECISIONS.md — DLS Performance Edition
 
 ## D1. Clean Separation of Concerns (4-Layer Architecture)

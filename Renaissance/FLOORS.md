@@ -35,3 +35,19 @@
 | FEEDBACK-LONG | 1,094,835 | 1,104,082 | +0.8% | 935,051 | 949,777 | +1.6% |
 | FEEDBACK-MIXED | 1,100,968 | 914,403 | -16.9% | 1,067,537 | 721,105 | -32.5% |
 | FEEDBACK-SINGLE | 36,852,681 | 38,355,446 | +4.1% | 35,196,598 | 37,724,700 | +7.2% |
+
+## Follow-up of low intervals
+
+The tables above retain the original 60–63 comparison, with the final core and native libraries. They predate the Unity-only pin change. In six additional unpinned pairs, the FEEDBACK-MIXED median was 1,088,194 versus 1,085,355 and the minimum was 934,993 versus 966,287. The original 32.5% minimum loss did not persist. BuzzTest also recovered. See supplemental.txt and stats.py.
+
+MEM-256 has no KEY in its hierarchy. Both arms use the same 7117a47f… native evaluator. The candidate adds layout selection and a bound-call branch in the managed core. The original unpinned follow-up remained about 5% lower. With process affinity fixed to logical processor 4, six 12-window runs per arm showed a median of 448,052 versus 446,657 but minima of 435,691 versus 392,815. A short three-way test recorded a candidate window of 295,026. None of these low observations was discarded.
+
+The longer control uses all six orders of A, A′ and B, with both A arms running the identical v1.1.0 managed binary. Each process warms up for 262,144 ticks then measures 100 successive intervals of at least 100 ms in 512-tick chunks. The test checks total native work and zero increase in idle skips. Each arm has 600 windows. The one-second approximation is the minimum rolling harmonic mean of ten successive rates within a run. The nearest-rank 0.1 percentile is the minimum at this sample size.
+
+| MEM-256 | Median | P1 | P0.1 / min | Worst ~1 s |
+|---|---:|---:|---:|---:|
+| A | 430,578 | 378,334 | 329,584 | 381,555 |
+| A′ | 455,549 | 398,556 | 334,640 | 411,364 |
+| B | 435,817 | 401,020 | 368,138 | 409,325 |
+
+The candidate had a median paired run-median change of +0.43% against A and a median paired minimum change of +5.71%. Against A′ the pooled median was 4.3% lower and the rolling minimum 0.5% lower. The controls differ by more than these gaps. No repeatable sustained deterioration comparable to the rejected universal evaluator is established. This is a bounded observation on a shared desktop. The isolated low windows remain unexplained. Do not infer a guaranteed worst-case rate. Retain long interleaved duplicate controls for future testing. See memlong.txt, mem-controls.txt, pinned.txt and memory-floors.txt.

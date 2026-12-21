@@ -1,3 +1,7 @@
+# Performance Renaissance update
+
+See the [current campaign record](Renaissance/HANDOFF.md) for the candidate following v1.1.0. Earlier records below are historical.
+
 # OPTIMIZATION_ROADMAP.md — DLS Performance Edition
 
 > **Note on Targets**: Performance numbers below (`500K`, `3M`, `10M`, `30M` SPS) are engineering aspirations for realistic CPU-scale circuits (such as `SUBLEQ-16` / `TTA32`) on AMD Ryzen 5 5600. Only directly measured benchmark outputs recorded in `TEST_RESULTS.md` constitute established results.
