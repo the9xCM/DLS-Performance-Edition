@@ -60,7 +60,7 @@ namespace DLS.Game
 
 		volatile bool simThreadActive;
 		Thread simThread;
-		public bool advanceSingleSimStep;
+		public volatile bool advanceSingleSimStep;
 		public int simPausedSingleStepCounter;
 		int mainThreadFrameCount;
 		DevPinInstance[] inputPins = Array.Empty<DevPinInstance>();
@@ -540,8 +540,21 @@ namespace DLS.Game
 
 				// If sim is paused, sleep a bit and then check again
 				// Also handle advancing a single step
-				if (simPaused && !advanceSingleSimStep)
+				SimChip simChip = rootSimChip;
+				bool empty = UnityNativeSimBridge.IsWorkspaceSuspended(simChip);
+				if (empty || (simPaused && !advanceSingleSimStep))
 				{
+					if (empty)
+					{
+						// Never queue an empty single-step for the next circuit.
+						advanceSingleSimStep = false;
+						if (simAvgTicksPerSec != 0 || stopwatchTotal.IsRunning)
+						{
+							simAvgTicksPerSec = 0;
+							if (useBuckets) rateWindow = new SimulationRateWindow(performanceTimeWindowMs);
+							else tickCounterOverTimeWindow.Clear();
+						}
+					}
 					UnityNativeSimBridge.UpdateAudioWhilePaused(audioState.simAudio);
 					stopwatchTotal.Stop();
 					pacingRate = 0;
@@ -570,7 +583,6 @@ namespace DLS.Game
 
 				// ---- Run sim ----
 				Simulator.stepsPerClockTransition = stepsPerClockTransition;
-				SimChip simChip = rootSimChip;
 				if (simChip == null) continue; // Could potentially be null for a frame when switching between chips
 				int completedSteps = UnityNativeSimBridge.StepSimulation(simChip, inputPins, audioState.simAudio);
 				if (singleStep) simPausedSingleStepCounter += completedSteps;
@@ -611,7 +623,8 @@ namespace DLS.Game
 		{
 			Simulator.stepsPerClockTransition = stepsPerClockTransition;
 			Simulator.ApplyModifications();
-			UnityNativeSimBridge.StepSimulation(rootSimChip, inputPins, audioState.simAudio);
+			if (!UnityNativeSimBridge.IsWorkspaceSuspended(rootSimChip))
+				UnityNativeSimBridge.StepSimulation(rootSimChip, inputPins, audioState.simAudio);
 			UnityNativeSimBridge.SyncVisualStateToSimChip(ViewedSimChip);
 					ViewedChip.UpdateStateFromSim(ViewedSimChip, !CanEditViewedChip);
 		}

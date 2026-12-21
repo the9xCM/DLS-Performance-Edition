@@ -73,6 +73,19 @@ namespace DLS.Simulation
 			}
 		}
 
+		// Published only on bind and successful structural edits. A viewed
+		// child may be empty while its parent is running. Pins alone carry
+		// signals, and even a disconnected child can have autonomous state.
+		static volatile SimChip runnableRoot;
+		internal static bool IsWorkspaceSuspended(SimChip root) => root != runnableRoot;
+
+		static void PublishWorkspaceUnsafe(SimChip root)
+		{
+			runnableRoot = !root.IsBuiltin && root.InternalState.Length == 0 &&
+				root.SubChips.Length == 0 && root.InputPins.Length == 0 &&
+				root.OutputPins.Length == 0 ? null : root;
+		}
+
 		static ISimulationBackend GetBackend()
 		{
 			if (_backend != null) return _backend;
@@ -115,6 +128,7 @@ namespace DLS.Simulation
 				_instance = GetBackend().CreateInstance(liveRootDesc, coreLib, options);
 				_lastInputPins = null;
 				_boundRootSimChip = rootSimChip;
+				PublishWorkspaceUnsafe(rootSimChip);
 				_cachedViewedSimChip = null;
 				_visualBindings.Clear();
 
@@ -236,6 +250,7 @@ namespace DLS.Simulation
 					};
 
 					_instance.ApplyModification(in req);
+					if (modifyTarget == _boundRootSimChip) PublishWorkspaceUnsafe(modifyTarget);
 					_lastInputPins = null;
 					_cachedViewedSimChip = null;
 					_visualBindings.Clear();
@@ -588,6 +603,7 @@ namespace DLS.Simulation
 
 		static void DisposeInstanceUnsafe()
 		{
+			runnableRoot = null;
 			ClearPublishedAudioUnsafe();
 			_instanceGeneration++;
 			_instance?.Dispose();
