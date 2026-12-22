@@ -24,6 +24,22 @@ DLS-PE has reached over 300,000 simulation ticks per second during active comput
 
 Performance depends on circuit topology, complexity, activity and host hardware.
 
+### v1.3.0 — Frontend Optimization V2 (unpublished)
+
+The editor now resolves visible pin addresses when the layout changes. Every visual refresh still reads the current signals and colours. The simulation thread also reuses the timestamps it already takes for pacing, and the live memory queue uses the bridge lock already held by both threads. The two native evaluators are unchanged.
+
+We measured the same number of ticks on the same circuit state in each host. The processor programs ran on TTA32-SC. ZHT93 ran Pong with timed paddle inputs. The Unity results below come from rendered benchmark players with the same input driver in both versions.
+
+| Workload | v1.2.0 rendered | v1.3.0 rendered | Change | Matched headless | Retained |
+|---|---:|---:|---:|---:|---:|
+| ThermalFlow heat transfer | 359,435 TPS | 418,153 TPS | +16.3% | 528,372 TPS | 79.14% |
+| Hydro32 airfoil simulation | 328,778 TPS | 363,695 TPS | +10.6% | 482,141 TPS | 75.43% |
+| ZHT93 Pong | 181,348 TPS | 189,468 TPS | +4.5% | 309,604 TPS | 61.20% |
+
+ThermalFlow retired 22,286 packets per second, up from 19,156. It crossed 400,000 active Unity TPS in both runs. Its lowest one-second interval was 386,230 TPS. Hydro32 improved from 18,265 to 20,205 packets per second. Short intervals on memory circuits still vary substantially. See the [measurements](FrontendV2/RESULTS.md), [floor analysis](FrontendV2/FLOORS.md), [profiling notes](FrontendV2/PROFILING.md) and [qualification](FrontendV2/QUALIFICATION.md).
+
+The v1.2.0 figures below used different time windows. We kept them for reference. Use the two rendered columns above to compare the frontend changes.
+
 ### v1.2.0 — Performance Renaissance
 
 ThermalFlow and Hydro32 run on TTA32-SC, a 32-bit processor built inside DLS. ThermalFlow simulates heat transfer. Hydro32 computes fluid flow around an airfoil and draws the result on a simulated RGB display.
@@ -39,7 +55,7 @@ ThermalFlow and Hydro32 run on TTA32-SC, a 32-bit processor built inside DLS. Th
 
 We ran the rendered comparisons on Windows x64 with a Ryzen 5 5600 and RTX 3060 at 1280 × 720, with VSync off. Separate benchmark builds supplied the same keyboard sequence to each version. Each version ran twice, with the order reversed for the second pair. The active measurement lasted 18 seconds for ThermalFlow and 44 seconds for Hydro32.
 
-The processor also completed more work. ThermalFlow went from 15,585 to 19,895 retired packets per second and Hydro32 from 14,710 to 18,815. The 400,000 active Unity TPS milestone remains unreached.
+The processor also completed more work. ThermalFlow went from 15,585 to 19,895 retired packets per second and Hydro32 from 14,710 to 18,815. At v1.2.0 the 400,000 active Unity TPS milestone remained unreached.
 
 In the longer MEM-256 test, the first percentile was 401,020 TPS against 378,334 and 398,556 TPS in two runs of the same control build. Isolated low intervals remain unexplained.
 

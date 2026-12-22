@@ -1,6 +1,10 @@
+# Frontend Optimization V2
+
+See the [matched runs](FrontendV2/RESULTS.md) and [qualification](FrontendV2/QUALIFICATION.md) for v1.3.0.
+
 # Performance Renaissance update
 
-See the [current campaign record](Renaissance/RESULTS.md) for the candidate following v1.1.0. Earlier records below are historical.
+See the [Performance Renaissance record](Renaissance/RESULTS.md) for the candidate following v1.1.0. Earlier records below are historical.
 
 # Emergency stabilization update
 

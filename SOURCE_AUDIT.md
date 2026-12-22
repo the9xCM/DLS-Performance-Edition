@@ -1,6 +1,10 @@
+# Frontend Optimization V2
+
+Only DevChipInstance, Project and UnityNativeSimBridge changed at runtime. The wire code, native evaluator sources and upstream attribution are preserved. See [qualification](FrontendV2/QUALIFICATION.md).
+
 # Performance Renaissance update
 
-See the [current campaign record](Renaissance/ENGINEERING.md) for the candidate following v1.1.0. Earlier records below are historical.
+See the [Performance Renaissance record](Renaissance/ENGINEERING.md) for the candidate following v1.1.0. Earlier records below are historical.
 
 # SOURCE_AUDIT.md — Repository & Architecture Audit
 

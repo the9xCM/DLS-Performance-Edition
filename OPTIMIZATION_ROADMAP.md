@@ -1,6 +1,10 @@
+# Frontend Optimization V2
+
+ThermalFlow exceeded 400,000 active Unity TPS. The next retention threshold is 422,698 TPS under this comparison. See [results](FrontendV2/RESULTS.md).
+
 # Performance Renaissance update
 
-See the [current campaign record](Renaissance/HANDOFF.md) for the candidate following v1.1.0. Earlier records below are historical.
+See the [Performance Renaissance record](Renaissance/HANDOFF.md) for the candidate following v1.1.0. Earlier records below are historical.
 
 # OPTIMIZATION_ROADMAP.md — DLS Performance Edition
 

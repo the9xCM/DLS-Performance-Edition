@@ -1,6 +1,10 @@
+# Frontend Optimization V2
+
+The v1.3.0 branch keeps all four v1.2.0 native plugins. See the [engineering handoff](FrontendV2/HANDOFF.md).
+
 # Performance Renaissance update
 
-See the [current campaign record](Renaissance/HANDOFF.md) for the candidate following v1.1.0. Earlier records below are historical.
+See the [Performance Renaissance record](Renaissance/HANDOFF.md) for the candidate following v1.1.0. Earlier records below are historical.
 
 # Emergency stabilization update
 

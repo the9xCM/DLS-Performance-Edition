@@ -1,6 +1,10 @@
+# Frontend Optimization V2
+
+The simulation worker binds editor pins per layout, reuses pacing timestamps and owns the memory queue with the existing lock. See [profiling](FrontendV2/PROFILING.md).
+
 # Performance Renaissance update
 
-See the [current campaign record](Renaissance/ENGINEERING.md) for the candidate following v1.1.0. Earlier records below are historical.
+See the [Performance Renaissance record](Renaissance/ENGINEERING.md) for the candidate following v1.1.0. Earlier records below are historical.
 
 # DESIGN_DECISIONS.md — DLS Performance Edition
 

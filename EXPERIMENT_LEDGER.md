@@ -1,6 +1,10 @@
+# Frontend Optimization V2
+
+[Frontend experiments](FrontendV2/PROFILING.md) include the rejected timer shortcut and wire projection. Keep the original hit test.
+
 # Performance Renaissance update
 
-See the [current campaign record](Renaissance/ENGINEERING.md) for the candidate following v1.1.0. Earlier records below are historical.
+See the [Performance Renaissance record](Renaissance/ENGINEERING.md) for the candidate following v1.1.0. Earlier records below are historical.
 
 # Emergency stabilization update
 

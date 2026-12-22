@@ -1,6 +1,10 @@
+# Frontend Optimization V2
+
+Continue from [Frontend Optimization V2](FrontendV2/HANDOFF.md). Publication is pending explicit authorization.
+
 # Performance Renaissance update
 
-See the [current campaign record](Renaissance/HANDOFF.md) for the candidate following v1.1.0. Earlier records below are historical.
+See the [Performance Renaissance record](Renaissance/HANDOFF.md) for the candidate following v1.1.0. Earlier records below are historical.
 
 # Emergency stabilization update
 

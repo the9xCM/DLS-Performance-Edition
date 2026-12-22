@@ -1,6 +1,10 @@
+# Frontend Optimization V2
+
+Review [memory floors](FrontendV2/FLOORS.md) and obtain publication authorization before any remote changes.
+
 # Performance Renaissance update
 
-See the [current campaign record](Renaissance/HANDOFF.md) for the candidate following v1.1.0. Earlier records below are historical.
+See the [Performance Renaissance record](Renaissance/HANDOFF.md) for the candidate following v1.1.0. Earlier records below are historical.
 
 # Engineering task queue
 
