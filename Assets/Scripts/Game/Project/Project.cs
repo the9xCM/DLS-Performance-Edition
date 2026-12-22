@@ -507,7 +507,10 @@ namespace DLS.Game
 			int simLastMainThreadSyncFrame = -1;
 			bool publishedVisual = false;
 
-			Stopwatch stopwatchTotal = Stopwatch.StartNew();
+			// Active time excludes suspension. Reuse the final pacing sample for the rate window.
+			long startTime = Stopwatch.GetTimestamp();
+			long activeTicks = 0;
+			bool timing = true;
 			double catchUpLimit = Stopwatch.Frequency / 1000.0;
 			double tickPeriod = 0;
 			double deadline = 0;
@@ -532,7 +535,7 @@ namespace DLS.Game
 					// Log sim time
 					if (debug_logSimTime)
 					{
-						double elapsedMs = stopwatchTotal.ElapsedTicks * (1000.0 / Stopwatch.Frequency);
+						double elapsedMs = (activeTicks + (timing ? Stopwatch.GetTimestamp() - startTime : 0)) * (1000.0 / Stopwatch.Frequency);
 						int frame = Simulator.simulationFrame;
 						if (frame > 0) UnityEngine.Debug.Log($"Avg sim step time: {elapsedMs / frame} ms NumSteps: {frame} secs: {elapsedMs / 1000.0:0.00}");
 					}
@@ -548,7 +551,7 @@ namespace DLS.Game
 					{
 						// Never queue an empty single-step for the next circuit.
 						advanceSingleSimStep = false;
-						if (simAvgTicksPerSec != 0 || stopwatchTotal.IsRunning)
+						if (simAvgTicksPerSec != 0 || timing)
 						{
 							simAvgTicksPerSec = 0;
 							if (useBuckets) rateWindow = new SimulationRateWindow(performanceTimeWindowMs);
@@ -556,7 +559,11 @@ namespace DLS.Game
 						}
 					}
 					UnityNativeSimBridge.UpdateAudioWhilePaused(audioState.simAudio);
-					stopwatchTotal.Stop();
+					if (timing)
+					{
+						activeTicks += Stopwatch.GetTimestamp() - startTime;
+						timing = false;
+					}
 					pacingRate = 0;
 					Thread.Sleep(10);
 					continue;
@@ -579,19 +586,28 @@ namespace DLS.Game
 				}
 				// Carry forward pacing progress, with at most one millisecond of catch-up after a stall.
 				deadline = Math.Max(deadline, now - catchUpLimit) + tickPeriod;
-				if (!stopwatchTotal.IsRunning) stopwatchTotal.Start();
+				if (!timing)
+				{
+					startTime = now;
+					timing = true;
+				}
 
 				// ---- Run sim ----
 				Simulator.stepsPerClockTransition = stepsPerClockTransition;
 				if (simChip == null) continue; // Could potentially be null for a frame when switching between chips
-				int completedSteps = UnityNativeSimBridge.StepSimulation(simChip, inputPins, audioState.simAudio);
+				int completedSteps = UnityNativeSimBridge.StepSimulation(simChip, inputPins, audioState.simAudio, stepTime: now);
 				if (singleStep) simPausedSingleStepCounter += completedSteps;
 
 				// ---- Wait some amount of time (if needed) to try to hit the target ticks per second ----
-				while (simThreadActive && Stopwatch.GetTimestamp() < deadline) Thread.SpinWait(10);
+				long finished = Stopwatch.GetTimestamp();
+				while (simThreadActive && finished < deadline)
+				{
+					Thread.SpinWait(10);
+					finished = Stopwatch.GetTimestamp();
+				}
 
 				// ---- Update perf counter (measures average num ticks over last n seconds) ----
-				long elapsedMsTotal = stopwatchTotal.ElapsedMilliseconds;
+				long elapsedMsTotal = (long)((activeTicks + (finished - startTime)) * (1000.0 / Stopwatch.Frequency));
 				if (useBuckets)
 				{
 					simAvgTicksPerSec = rateWindow.Add(elapsedMsTotal, completedSteps != 0, simAvgTicksPerSec);

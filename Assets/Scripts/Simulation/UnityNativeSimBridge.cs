@@ -1,6 +1,5 @@
 ﻿#if UNITY_5_3_OR_NEWER
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -44,7 +43,7 @@ namespace DLS.Simulation
 		static string _haltReason;
 		static bool _loggedHaltNotice;
 
-		static double _lastMetricsLogTime;
+		static long nextMetricsTime = Stopwatch.GetTimestamp() + 5L * Stopwatch.Frequency;
 
 		// Cached presentation bindings: viewed chip, its immediate children, and embedded display leaves.
 		static SimChip _cachedViewedSimChip;
@@ -55,7 +54,8 @@ namespace DLS.Simulation
 		static string _lastVisualError;
 
 		// Generation-stamped Main-thread -> Sim-thread queue for live internal memory edits (Key, Pulse, ROM, LED)
-		static readonly ConcurrentQueue<(long generation, int subChipId, uint[] data)> _pendingMemoryUpdates = new();
+		// All accesses hold _syncLock, including disposal and project replacement.
+		static readonly Queue<(long generation, int subChipId, uint[] data)> _pendingMemoryUpdates = new();
 
 		public static bool IsSimulationHalted
 		{
@@ -178,8 +178,9 @@ namespace DLS.Simulation
 		{
 			if (_instance == null) return false;
 
-			while (_pendingMemoryUpdates.TryDequeue(out var update))
+			while (_pendingMemoryUpdates.Count != 0)
 			{
+				var update = _pendingMemoryUpdates.Dequeue();
 				if (update.generation != _instanceGeneration)
 					continue;
 
@@ -273,7 +274,7 @@ namespace DLS.Simulation
 			_lastInputPins = null;
 			_cachedViewedSimChip = null;
 			_visualBindings.Clear();
-			while (_pendingMemoryUpdates.TryDequeue(out _)) { }
+			_pendingMemoryUpdates.Clear();
 			Debug.LogError($"[DLS Native Bridge] SIMULATION HALTED: {reason}");
 		}
 
@@ -323,7 +324,7 @@ namespace DLS.Simulation
 		/// Steps the simulation (called from SimThread or Debug_RunMainThreadSimStep).
 		/// Never falls back to the stale stock SimChip tree once bound or halted.
 		/// </summary>
-		public static int StepSimulation(SimChip rootSimChip, DevPinInstance[] inputPins, UnitySimAudio unityAudio, int stepsToRun = 1)
+		public static int StepSimulation(SimChip rootSimChip, DevPinInstance[] inputPins, UnitySimAudio unityAudio, int stepsToRun = 1, long stepTime = 0)
 		{
 			bool sample = profileBridge && (++_bridgeCalls & 255) == 0;
 			long start = sample ? Stopwatch.GetTimestamp() : 0;
@@ -343,7 +344,7 @@ namespace DLS.Simulation
 				if (_instance == null || rootSimChip != _boundRootSimChip)
 					return 0;
 
-				if (!DrainPendingMemoryUpdatesUnsafe())
+				if (_pendingMemoryUpdates.Count != 0 && !DrainPendingMemoryUpdatesUnsafe())
 					return 0;
 
 				_instance.SetStepsPerClockTransition(Simulator.stepsPerClockTransition);
@@ -397,10 +398,13 @@ namespace DLS.Simulation
 					_bridgeSamples++;
 				}
 
-				double now = _metricsClock.Elapsed.TotalSeconds;
-				if (now - _lastMetricsLogTime >= 5.0)
+				// Use the existing pacing timestamp to schedule the five-second report.
+				// Manual steps outside the worker loop have no pacing timestamp.
+				if (stepTime == 0) stepTime = Stopwatch.GetTimestamp();
+				if (stepTime >= nextMetricsTime)
 				{
-					_lastMetricsLogTime = now;
+					nextMetricsTime = stepTime + 5L * Stopwatch.Frequency;
+					double now = _metricsClock.Elapsed.TotalSeconds;
 					SimulationMetrics m = _instance.GetMetrics();
 					if (_bridgeSamples > 0)
 					{
@@ -497,11 +501,13 @@ namespace DLS.Simulation
 				for (int i = 0; i < entry.pins.Length; i++)
 				{
 					SimPin pin = entry.pins[i];
-					pin.State = entry.readback.States[i];
+					uint state = entry.readback.States[i];
+					if (pin.State != state) pin.State = state;
 					pin.latestSourceID = entry.readback.LatestSourceIds[i];
 					pin.latestSourceParentChipID = entry.readback.LatestSourceOwnerIds[i];
 				}
-				Array.Copy(entry.readback.Memory, entry.chip.InternalState, entry.readback.Memory.Length);
+				if (entry.readback.Memory.Length != 0)
+					Array.Copy(entry.readback.Memory, entry.chip.InternalState, entry.readback.Memory.Length);
 			}
 			return true;
 		}
@@ -619,7 +625,7 @@ namespace DLS.Simulation
 			_loggedHaltNotice = false;
 			_cachedViewedSimChip = null;
 			_visualBindings.Clear();
-			while (_pendingMemoryUpdates.TryDequeue(out _)) { }
+			_pendingMemoryUpdates.Clear();
 		}
 	}
 }
