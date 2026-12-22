@@ -247,6 +247,7 @@ namespace DLS.Game
 		void AddElement(IMoveable element)
 		{
 			Elements.Add(element);
+			elementVersion++;
 			elementsModifiedSinceLastArrayUpdate = true;
 		}
 
@@ -254,6 +255,7 @@ namespace DLS.Game
 		{
 			elementsModifiedSinceLastArrayUpdate = true;
 			bool success = Elements.Remove(element);
+			elementVersion++;
 			Debug.Assert(success, "Trying to delete element that was already deleted?");
 		}
 
@@ -414,46 +416,82 @@ namespace DLS.Game
 			return false;
 		}
 
-		// Update the currently viewed chip from the state of the corresponding simChip.
-		// Optionally don't set input pins since player controls these (at least when editing a chip, rather than viewing it)
+		// Resolve addresses once per editor/simulator layout pair. Only the
+		// simulation thread consumes this plan. Values and colours stay live.
+		struct VisualPin
+		{
+			public PinInstance target;
+			public SimPin state, colourInput;
+			public bool playerInput;
+			public int source, owner;
+			public PinInstance colourSource;
+		}
+
+		sealed class VisualPlan
+		{
+			public SimChip chip;
+			public SimChip[] children;
+			public SimPin[] inputs, outputs;
+			public int version;
+			public VisualPin[] pins;
+		}
+
+		volatile int elementVersion;
+		VisualPlan visualPlan;
+
+		VisualPlan BindVisualPins(SimChip chip, int version)
+		{
+			var pins = new List<VisualPin>();
+			foreach (IMoveable element in Elements)
+			{
+				if (element is DevPinInstance dev)
+				{
+					var state = chip.GetSimPinFromAddress(dev.Pin.Address);
+					pins.Add(new VisualPin { target = dev.Pin, state = state, playerInput = dev.IsInputPin,
+						colourInput = dev.IsInputPin ? null : state });
+				}
+				else if (element is SubChipInstance sub)
+				{
+					foreach (var pin in sub.OutputPins)
+					{
+						pins.Add(new VisualPin { target = pin, state = chip.GetSimPinFromAddress(pin.Address),
+							colourInput = ChipTypeHelper.IsBusOriginType(sub.ChipType)
+								? chip.GetSimPinFromAddress(sub.InputPins[0].Address) : null });
+					}
+				}
+			}
+			return new VisualPlan { chip = chip, version = version, children = chip.SubChips,
+				inputs = chip.InputPins, outputs = chip.OutputPins, pins = pins.ToArray() };
+		}
+
 		public void UpdateStateFromSim(SimChip simChip, bool updateInputPins)
 		{
 			try
 			{
-				foreach (IMoveable element in Elements)
+				int version = elementVersion;
+				var plan = visualPlan;
+				if (plan == null || plan.chip != simChip || plan.version != version ||
+					plan.children != simChip.SubChips || plan.inputs != simChip.InputPins || plan.outputs != simChip.OutputPins)
 				{
-					if (element is DevPinInstance devPin)
+					plan = BindVisualPins(simChip, version);
+					if (elementVersion != version) return;
+					visualPlan = plan;
+				}
+
+				for (int i = 0; i < plan.pins.Length; i++)
+				{
+					ref VisualPin p = ref plan.pins[i];
+					if (p.playerInput && !updateInputPins) continue;
+					if (p.target.State != p.state.State) p.target.State = p.state.State;
+					var input = p.colourInput;
+					if (input == null || input.latestSourceID == -1) continue;
+					if (p.colourSource == null || p.source != input.latestSourceID || p.owner != input.latestSourceParentChipID)
 					{
-						if (devPin.IsInputPin && !updateInputPins) continue;
-
-						SimPin simPin = simChip.GetSimPinFromAddress(devPin.Pin.Address);
-						devPin.Pin.State = simPin.State;
-
-						if (devPin.IsInputPin || simPin.latestSourceID == -1) continue;
-
-						// Output pins get colour from whichever pin they last received a signal
-						PinInstance colSource = TryFindPinFromSimPinSource(simChip, simPin);
-						devPin.Pin.Colour = colSource.Colour;
+						p.colourSource = TryFindPinFromSimPinSource(simChip, input);
+						p.source = input.latestSourceID;
+						p.owner = input.latestSourceParentChipID;
 					}
-					// -- Subchip --
-					else if (element is SubChipInstance subChip)
-					{
-						// Update the state of each output pin on the subchip to match the state of corresponding pin in the simulation
-						foreach (PinInstance subChipOutputPin in subChip.OutputPins)
-						{
-							SimPin simPin = simChip.GetSimPinFromAddress(subChipOutputPin.Address);
-							subChipOutputPin.State = simPin.State;
-
-							// If is bus, copy colour from the input source
-							if (ChipTypeHelper.IsBusOriginType(subChip.ChipType))
-							{
-								SimPin simInputPin = simChip.GetSimPinFromAddress(subChip.InputPins[0].Address);
-								if (simInputPin.latestSourceID == -1) continue;
-								PinInstance colSource = TryFindPinFromSimPinSource(simChip, simInputPin);
-								subChipOutputPin.Colour = colSource.Colour;
-							}
-						}
-					}
+					p.target.Colour = p.colourSource.Colour;
 				}
 			}
 			catch (Exception e)
