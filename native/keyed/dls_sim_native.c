@@ -193,14 +193,15 @@ static inline void mark_target(scalar_context *ctx, int32_t target)
 static inline int take_dirty(scalar_context *ctx, int32_t chip)
 {
     int32_t word = chip >> 6;
-    uint64_t *parent = ctx->ir.l1_summary + (word >> 6);
-    uint64_t member = UINT64_C(1) << (word & 63);
-    if (!(*parent & member)) return 0;
+    /* L0 holds every dirty chip. Consult it directly on event replay,
+     * where most visits are hits. Maintain the dense summary on removal. */
     uint64_t *dirty = ctx->ir.l0_dirty + word;
     uint64_t bit = UINT64_C(1) << (chip & 63);
-    if (!(*dirty & bit)) return 0;
-    *dirty &= ~bit;
-    if (!*dirty) *parent &= ~member;
+    uint64_t bits = *dirty;
+    if (!(bits & bit)) return 0;
+    bits &= ~bit;
+    *dirty = bits;
+    if (!bits) ctx->ir.l1_summary[word >> 6] &= ~(UINT64_C(1) << (word & 63));
     return 1;
 }
 
@@ -214,22 +215,50 @@ static inline int is_builtin(int32_t kind)
     return kind == BUILTIN || kind < 0;
 }
 
+/* The original watch allocation holds three private integers per operation,
+ * followed by the dependency lists and any lane boundaries that fit. */
+static inline int64_t space_without_rows(const scalar_context *ctx)
+{
+    return (int64_t)ctx->ir.slot_count + 2LL * ctx->edge_count - 3LL * ctx->schedule_count;
+}
+
 static inline void invalidate_sparse_slot(scalar_context *ctx, int32_t slot)
 {
-    for (int32_t i = ctx->watch_offsets[slot], end = ctx->watch_offsets[slot + 1]; i < end; i++) {
-        int32_t operation = ctx->watch_operations[i];
-        ctx->schedule_dirty[operation >> 6] |= UINT64_C(1) << (operation & 63);
+    int32_t entry = ctx->watch_offsets[slot];
+    if (entry >= 0) {
+        /* Ordinary subscriptions are smaller than schedule_count.
+         * Eligible plans use bits 0..24 for the operation and 25..30 for lane + 1. */
+        if (entry >= ctx->schedule_count) {
+            unsigned lane = ((unsigned)entry >> 25) - 1;
+            entry &= 0x1ffffff;
+            int32_t *row = ctx->watch_operations + 3LL * entry;
+            row[1] |= (int32_t)(UINT32_C(1) << lane);
+        }
+        ctx->schedule_dirty[entry >> 6] |= UINT64_C(1) << (entry & 63);
+    } else if (entry != INT32_MIN) {
+        int32_t *p = ctx->watch_operations + ~entry;
+        int32_t member;
+        do {
+            member = *p++;
+            int32_t index = member & INT32_MAX;
+            ctx->schedule_dirty[index >> 6] |= UINT64_C(1) << (index & 63);
+        } while (member >= 0);
     }
+}
+
+static inline uint32_t decode_key(scalar_context *ctx, int32_t chip, uint64_t mask)
+{
+    ir_context *ir = &ctx->ir;
+    uint16_t key = (uint16_t)ir->memory_arena[ctx->memory[chip].start];
+    int bit = key >= 'A' && key <= 'Z' ? key - 'A' :
+        key >= '0' && key <= '9' ? key - '0' + 26 : -1;
+    return bit >= 0 &&
+        ((mask >> bit) & 1u);
 }
 
 static inline uint32_t sample_key(scalar_context *ctx, int32_t chip)
 {
-    ir_context *ir = &ctx->ir;
-        uint16_t key = (uint16_t)ir->memory_arena[ctx->memory[chip].start];
-        int bit = key >= 'A' && key <= 'Z' ? key - 'A' :
-            key >= '0' && key <= '9' ? key - '0' + 26 : -1;
-        return bit >= 0 &&
-            (((uint64_t)__atomic_load_n(ctx->keyboard_mask, __ATOMIC_SEQ_CST) >> bit) & 1u);
+    return decode_key(ctx, chip, __atomic_load_n(ctx->keyboard_mask, __ATOMIC_SEQ_CST));
 }
 
 #define INVALIDATE_SLOT(ctx, slot) ((ctx)->group_dirty |= (ctx)->group_watch[slot])
@@ -763,6 +792,74 @@ static int watchable_operation(const scalar_context *ctx, scalar_operation op)
     return 1;
 }
 
+/* Compile only one-way delivery regions. All source notifications
+ * must belong to this operation. No destination may be a source here,
+ * have a competing driver or depend on arrival order. External cycles
+ * remain scheduled through the original ordered bitmap. */
+static int32_t compile_lanes(scalar_context *ctx, int32_t i, scalar_operation op,
+                             int32_t *row, int32_t cursor, int64_t limit)
+{
+    if (op.count < 12 || (op.kind != INPUTS && op.kind != OUTPUTS) ||
+        ctx->schedule_count > 0x2000000 || limit - cursor < 33 ||
+        (ctx->schedule_required[i >> 6] & (UINT64_C(1) << (i & 63)))) return cursor;
+    int32_t end = op.start + op.count;
+    int32_t *bounds = ctx->watch_operations + cursor;
+    /* At most 32 groups. Never split a run from one source. */
+    int32_t width = 1 + (op.count - 1) / 32;
+    int32_t first = op.start, lanes = 1;
+    bounds[0] = first;
+    for (int32_t e = first; e < end; e++) {
+        int32_t src = ctx->route_sources[e], dst = ctx->ir.aux_slots[e];
+        int32_t sub = ctx->watch_offsets[dst];
+        if (ctx->replay_sources[e] != ~src || ctx->watch_offsets[src] != i ||
+            sub == i || (sub < 0 && sub != INT32_MIN) ||
+            has_non_delivery_writer(ctx, dst)) return cursor;
+        if (e - first >= width && ctx->route_sources[e - 1] != src) {
+            first = e;
+            bounds[lanes++] = e;
+        }
+    }
+    if (lanes < 2) return cursor;
+    bounds[lanes] = end;
+    /* A repeated source may not straddle two groups. Temporarily
+     * annotate the entries and undo the prefix on conflict. */
+    for (int lane = 0; lane < lanes; lane++) {
+        int32_t code = ((lane + 1) << 25) | i;
+        for (int32_t e = bounds[lane]; e < bounds[lane + 1]; e++) {
+            int32_t *sub = ctx->watch_offsets + ctx->route_sources[e];
+            if (*sub != i && *sub != code) {
+                for (int32_t p = op.start; p < e; p++)
+                    ctx->watch_offsets[ctx->route_sources[p]] = i;
+                return cursor;
+            }
+            *sub = code;
+        }
+    }
+    /* -1 remains general. Nonnegative rows belong to RAM. */
+    row[0] = -2;
+    row[1] = 0;
+    row[2] = cursor;
+    return cursor + lanes + 1;
+}
+
+static inline void deliver_lanes(scalar_context *ctx, const int32_t *bounds, uint32_t pending)
+{
+    uint32_t *slots = ctx->ir.slots;
+    while (pending) {
+        int lane = __builtin_ctz(pending);
+        pending &= pending - 1;
+        for (int32_t e = bounds[lane], end = bounds[lane + 1]; e < end; e++) {
+            int32_t dst = ctx->ir.aux_slots[e];
+            uint32_t value = slots[ctx->route_sources[e]];
+            if (value != slots[dst]) {
+                slots[dst] = value;
+                mark_target(ctx, dst);
+                invalidate_sparse_slot(ctx, dst);
+            }
+        }
+    }
+}
+
 static void plan_sparse(scalar_context *ctx, size_t word_count)
 {
     size_t slots = (size_t)ctx->ir.slot_count;
@@ -801,6 +898,53 @@ static void plan_sparse(scalar_context *ctx, size_t word_count)
         }
     }
     ctx->watch_offsets[slots] = output;
+    int64_t tail = space_without_rows(ctx);
+    /* Reserve the fixed-stride dispatch table only when it fits.
+     * A replan always rebuilds the lists at their original base. */
+    int32_t shift = tail >= output ? ctx->schedule_count * 3 : 0;
+    if (shift) memmove(ctx->watch_operations + shift, ctx->watch_operations,
+                       (size_t)output * sizeof(int32_t));
+    /* Compile each slot to an immediate operation number, an empty
+     * sentinel or a complemented list offset. Flag the final operation
+     * of each shared list. Two members ensure the largest valid start
+     * cannot collide with INT32_MIN. The dense ABI sees none of this. */
+    for (size_t slot = 0; slot < slots; slot++) {
+        int32_t begin = shift + ctx->watch_offsets[slot], end = shift + ctx->watch_offsets[slot + 1];
+        if (begin == end) ctx->watch_offsets[slot] = INT32_MIN;
+        else if (end == begin + 1) ctx->watch_offsets[slot] = ctx->watch_operations[begin];
+        else {
+            ctx->watch_offsets[slot] = ~begin;
+            ctx->watch_operations[end - 1] |= INT32_MIN;
+        }
+    }
+    /* Compile eligible byte memories separately from the shared
+     * schedule. No extra allocation, no new tags in dense replay. */
+    /* Capacity equals pins + twice the edge count. After compaction
+     * the offsets sentinel is free for plan flags (2 = RAM rows,
+     * 1 = all proved keys low on the previous armed replay). */
+    ctx->watch_offsets[slots] = tail >= output ? 2 : 0;
+    if (tail >= output) {
+        int32_t *plan = ctx->watch_operations;
+        output += shift;
+        for (int32_t i = 0; i < ctx->schedule_count; i++) {
+            scalar_operation op = ctx->schedule[i];
+            int32_t *row = plan + 3LL * i;
+            row[0] = -1;
+            output = compile_lanes(ctx, i, op, row, output, tail + shift);
+            if (op.kind != BUILTIN || ctx->pure[op.chip]) continue;
+            gate_hot g = ctx->ir.gates[ctx->gate_by_chip[op.chip]];
+            if (g.op != RAM8 || ctx->ready_counts[g.out0]) continue;
+            int32_t e = op.start;
+            for (; e < op.start + op.count; e++)
+                if (ctx->replay_sources[e] != ~g.out0 ||
+                    has_non_delivery_writer(ctx, ctx->ir.aux_slots[e])) break;
+            if (e == op.start + op.count) {
+                row[0] = g.in0;
+                row[1] = g.out0;
+                row[2] = ctx->memory[op.chip].start;
+            }
+        }
+    }
 }
 
 /* Required operations have no watch entries. While armed, a clear
@@ -832,6 +976,13 @@ static int replay_sparse_frame(scalar_context *ctx)
     for (int32_t input = 0; input < ir->root_input_count; input++)
         emit_sparse_slot(ctx, ir->root_input_slots[input], ir->root_input_shadow[input], 1);
 
+    /* A clear mandatory bit identifies a sole-writer KEY whose fanout
+     * is current. Establish zero outputs by observing an entire armed
+     * replay. The proof lasts only while the sparse plan remains armed. */
+    int low = previously_armed && (ctx->watch_offsets[ir->slot_count] & 1);
+    int32_t *plan = previously_armed && (ctx->watch_offsets[ir->slot_count] & 2)
+        ? ctx->watch_operations : NULL;
+    int next_low = previously_armed;
     int32_t visited = 0;
     for (size_t word = 0; word < word_count; word++) {
         uint64_t *dirty = &ctx->schedule_dirty[word];
@@ -845,23 +996,80 @@ static int replay_sparse_frame(scalar_context *ctx)
             /* Writes to operations at or before this index remain armed for
              * next tick. Later writes are visible on the next selection. */
             rest = ~(bit | (bit - 1));
-            scalar_operation op = ctx->schedule[index];
             if (!(*dirty & bit)) {
-                int32_t out = ir->gates[ctx->gate_by_chip[op.chip]].out0;
-                uint32_t value = sample_key(ctx, op.chip);
+                /* Consume an ordered prefix of stable keys. An empty mask
+                 * proves zero for any binding. Preserve each atomic read,
+                 * and decode the very first nonempty sample exactly once. */
+                uint64_t mask = __atomic_load_n(ctx->keyboard_mask, __ATOMIC_SEQ_CST);
+                if (low && !mask) {
+                    int consumed = 1;
+                    uint64_t keys = required & ~*dirty & rest;
+                    uint64_t stop = *dirty & rest;
+                    keys &= stop ? (stop & (0 - stop)) - 1 : UINT64_MAX;
+                    while (keys) {
+                        mask = __atomic_load_n(ctx->keyboard_mask, __ATOMIC_SEQ_CST);
+                        if (mask) break;
+                        keys &= keys - 1;
+                        consumed++;
+                    }
+                    visited += consumed;
+                    ir->gate_evaluations += consumed;
+                    if (!keys) {
+                        if (!stop) break;
+                        rest = stop | (0 - stop);
+                        continue;
+                    }
+                    index = (int32_t)(word * 64 + __builtin_ctzll(keys));
+                    rest = ~((keys - 1) ^ keys);
+                }
+                scalar_operation key = ctx->schedule[index];
+                int32_t out = ir->gates[ctx->gate_by_chip[key.chip]].out0;
+                uint32_t value = decode_key(ctx, key.chip, mask);
+                if (value) next_low = 0;
                 ir->gate_evaluations++;
                 if (value != ir->slots[out]) {
                     emit_sparse_slot(ctx, out, value, 1);
-                    propagate_sparse(ctx, op.start, op.count, 0, 1);
+                    propagate_sparse(ctx, key.start, key.count, 0, 1);
                 }
                 visited++;
                 continue;
             }
+            scalar_operation op = ctx->schedule[index];
             if (!(required & bit) || (!previously_armed && stable_key(ctx, op))) *dirty &= ~bit;
             if (op.kind < 0) {
                 replay_sparse_nand(ctx, op, &ctx->schedule[index].kind, 1);
             } else {
-                if (op.kind == BUILTIN && take(ctx, op.chip) && !evaluate_sparse(ctx, op.chip, 1)) {
+                /* Only after a complete arming tick. Addresses 256 and
+                 * above retain alias, clear-before-fault and prefix logic. */
+                int32_t *row = plan ? plan + 3LL * index : NULL;
+                if (row && row[0] == -2) {
+                    /* The full arming replay established equality.
+                     * Retain notifications arriving after this visit for
+                     * the next tick, including feedback via other chips. */
+                    uint32_t pending = (uint32_t)row[1];
+                    row[1] = 0;
+                    deliver_lanes(ctx, ctx->watch_operations + row[2], pending);
+                    visited++;
+                    continue;
+                }
+                if (row && row[0] >= 0 && (uint16_t)ir->slots[row[0]] < 256) {
+                    const uint32_t *in = ir->slots + row[0];
+                    uint32_t *mem = ir->memory_arena + row[2];
+                    uint32_t address = (uint16_t)in[0];
+                    uint32_t high = in[4] & 1u;
+                    ir->gate_evaluations++;
+                    if (high && !mem[256]) {
+                        if (in[3] & 1u) memset(mem, 0, 256 * sizeof(*mem));
+                        else if (in[2] & 1u) mem[address] = (uint16_t)in[1];
+                    }
+                    mem[256] = high;
+                    uint32_t value = (uint16_t)mem[address];
+                    if (ir->slots[row[1]] == value) {
+                        visited++;
+                        continue;
+                    }
+                    emit_sparse_slot(ctx, row[1], value, 1);
+                } else if (op.kind == BUILTIN && take(ctx, op.chip) && !evaluate_sparse(ctx, op.chip, 1)) {
                     ctx->grouped_operations_avoided += index - visited;
                     restore_ready_prefix(ctx, index);
                     ctx->sparse_state = 1;
@@ -873,6 +1081,7 @@ static int replay_sparse_frame(scalar_context *ctx)
             visited++;
         }
     }
+    ctx->watch_offsets[ir->slot_count] = (ctx->watch_offsets[ir->slot_count] & 2) | next_low;
     ctx->grouped_operations_avoided += ctx->schedule_count - visited;
     if (ctx->sparse_policy == SPARSE_ADAPTIVE && previously_armed) {
         int32_t evaluations = (int32_t)(ir->gate_evaluations - before);

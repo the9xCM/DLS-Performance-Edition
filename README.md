@@ -4,7 +4,7 @@ A performance-focused fork of [Digital Logic Sim](https://github.com/SebLague/Di
 
 DLS Performance Edition (DLS-PE) retains the original editor and improves simulation performance through an optimized native execution engine.
 
-**Latest release: [v1.2.0 — Performance Renaissance](https://github.com/the9xCM/DLS-Performance-Edition/releases/tag/v1.2.0)**
+**Latest release: [v1.4 — ENDGAME](https://github.com/the9xCM/DLS-Performance-Edition/releases/tag/v1.4)**
 
 ## Design Philosophy
 
@@ -20,17 +20,38 @@ A slow and stable program always beats a fast yet faulty program.
 
 ## Performance
 
-DLS-PE has reached over 300,000 simulation ticks per second during active computation and over one million ticks per second under certain idle conditions.
+### v1.4 — ENDGAME
 
-Performance depends on circuit topology, complexity, activity and host hardware.
+**Suite-wide Bronze.** All four TTA32-SC programs sustained more than 500,000 simulation steps per second (SPS) in the active, rendered Windows player. Each cleared that mark in both extended runs.
 
-### v1.3.0 — Frontend Optimization V2 (unpublished)
+| Workload | Native Core V6 | v1.4 ENDGAME | Change |
+|---|---:|---:|---:|
+| ThermalFlow, heat and airflow | 507,492 SPS | 541,930 SPS | +6.79% |
+| Hydro32, fluid flow | 462,221 SPS | 505,560 SPS | +9.38% |
+| Psi32, quantum wave propagation | 447,238 SPS | 509,002 SPS | +13.81% |
+| DoubleSlit32, wave interference | 525,810 SPS | 572,159 SPS | +8.81% |
+
+The geometric mean gain was **9.67%**. We ran each program twice per build for 12.6 million active steps, reversing the order for the second pair. Hydro32 had the narrowest margin at 500,294 SPS in one run. Individual intervals can fall below 500,000. No program reached sustained Silver (750,000) or Gold (1,000,000).
+
+The lowest rolling 100 ms and one-second rates improved in **12 of 12** matched comparisons, including a separate 4.5-million-step pair per program. A standalone .NET comparison over 4.5 million steps gained 14.61% geometrically. Only active rendered runs count toward Bronze. Peak windows, idle circuits and suspended workspaces are separate measurements.
+
+The original DLS editor, wires, project format and input model stay in place. This release includes Frontend Optimization V2, previously available in source, and three generations of the native backend.
+
+- **V5 — Limit Break** compiled sparse schedules and guarded memory operations. The four-program rendered geometric mean improved 19.36% against the frontend checkpoint.
+- **V6 — The Age of Experts** grouped eligible hierarchy connections and retained compact execution for narrower circuits. Fresh rendered comparisons against V5 gained 5.32%.
+- **V8 — ENDGAME** places RAM and grouped connection operands directly in sparse instructions. The NAND loop keeps nearby pending events in a local mask and uses AVX2 to skip empty scheduling spans on eligible hardware.
+
+Each campaign measured its own controls. The three percentages cannot be multiplied into a measured release-to-release speedup.
+
+[Engineering notes](Endgame/ENGINEERING.md) include per-program floors, packet rates, hardware selection and compatibility checks. See the [changelog](CHANGELOG.md) and [release notes](Endgame/RELEASE_NOTES.md).
+
+### v1.3 — Frontend Optimization V2 (included in v1.4)
 
 The editor now resolves visible pin addresses when the layout changes. Every visual refresh still reads the current signals and colours. The simulation thread also reuses the timestamps it already takes for pacing, and the live memory queue uses the bridge lock already held by both threads. The two native evaluators are unchanged.
 
 We measured the same number of ticks on the same circuit state in each host. The processor programs ran on TTA32-SC. ZHT93 ran Pong with timed paddle inputs. The Unity results below come from rendered benchmark players with the same input driver in both versions.
 
-| Workload | v1.2.0 rendered | v1.3.0 rendered | Change | Matched headless | Retained |
+| Workload | v1.2.0 rendered | v1.3 rendered | Change | Matched headless | Retained |
 |---|---:|---:|---:|---:|---:|
 | ThermalFlow heat transfer | 359,435 TPS | 418,153 TPS | +16.3% | 528,372 TPS | 79.14% |
 | Hydro32 airfoil simulation | 328,778 TPS | 363,695 TPS | +10.6% | 482,141 TPS | 75.43% |
@@ -239,6 +260,8 @@ The original DLS frontend remains intact. Most performance work takes place in t
 
 ### Evaluator Selection
 
+The [v1.4 keyed evaluator](Endgame/ENGINEERING.md) selects compact or regional execution at the session boundary. The tuned regional path targets eligible Zen 3 processors.
+
 The simulator keeps the v1.1.0 native evaluator for general use. When compiling an eligible circuit with keyboard components and an ordered worklist, it can select a separate optimized evaluator. Each key still samples live input in circuit order. If the value is unchanged and no other writer can affect its destinations, the simulator can avoid sending the same signal again.
 
 An earlier implementation applied the changes to every circuit. Sustained performance on the MEM-256 memory circuit fell by about 19%, so we rejected it. The final build uses the original evaluator for MEM-256.
@@ -409,7 +432,7 @@ The clean player excludes the campaign's input driver, counter initialization an
 
 Download the latest release:
 
-**[DLS Performance Edition v1.2.0 — Performance Renaissance](https://github.com/the9xCM/DLS-Performance-Edition/releases/tag/v1.2.0)**
+**[DLS Performance Edition v1.4 — ENDGAME](https://github.com/the9xCM/DLS-Performance-Edition/releases/tag/v1.4)**
 
 1. Download `Windows.zip` from the release assets.
 2. Extract the archive into a directory of your choice.
@@ -427,7 +450,7 @@ The original Digital Logic Sim builds are available on [itch.io](https://sebasti
 
 - .NET 10 SDK.
 - .NET Standard 2.1 targeting pack.
-- MinGW64 GCC for the native Windows x64 build.
+- MinGW64 GCC 16.1.0 with objcopy and Python 3 for the native Windows x64 build.
 - Unity 6000.0.46f1 for the Unity project.
 
 ### Build
@@ -437,6 +460,8 @@ From the repository root in PowerShell, build the native library and standalone 
 ```powershell
 .\scripts\build_native.ps1; if ($LASTEXITCODE -eq 0) { dotnet build .\src\DlsPerformanceEdition.sln -c Release }
 ```
+
+For the exact release plugin and Unity deployment steps, see [Rebuilding the Windows plugin](Endgame/ENGINEERING.md#rebuilding-the-windows-plugin).
 
 ### Native Test Suite
 
@@ -475,6 +500,11 @@ The native build script supports `-Zen3` for a CPU-guarded target variant. The d
 Set `DLS_IR_CACHE_DIRECTORY` to a disposable directory to measure persistent native routing artifacts. The default uses in-memory compilation.
 
 ## Known Limitations
+
+- Zhatt’s Pong on ZHT93 averaged 191,314 SPS on V6 and 189,943 on ENDGAME (−0.72%) in the longer crossover. Its worst second fell from 163,745 to 158,832 SPS. The two blocks changed direction and the cause remains inconclusive.
+- Average Unity frame rate across the extended primary runs fell from 476.4 to 472.0 FPS (−0.92%). RAM-sync timings remain variable.
+- The historical forced-worklist diagnostic still reports four batches where automatic mode reports six. Both versions agreed on the resulting state. The forced assertion remains open.
+- Accelerated signed-counter crossings passed. The earlier natural Hydro32 run stopped at roughly 1.94 billion ticks. Uninterrupted multi-hour rollover remains unverified.
 
 - Performance varies with circuit topology, activity and host hardware. Not every optimization improves every timing metric.
 - The signed-frame correction may introduce a small ordinary-throughput regression in some workloads.
